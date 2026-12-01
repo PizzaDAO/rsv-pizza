@@ -141,8 +141,12 @@ export async function processBrandImage(buf: Buffer, slot: AssetSlot): Promise<{
     let ext: 'png' | 'webp' = 'png';
     if (out.data.length > spec.maxBytes) out = await pipeline().png({ compressionLevel: 9, palette: true, quality: 90 }).toBuffer({ resolveWithObject: true });
     if (out.data.length > spec.maxBytes && slot !== 'og') {
-      out = await pipeline().webp({ quality: 88 }).toBuffer({ resolveWithObject: true });
-      ext = 'webp';
+      // Large textured art (2x flyers) can overflow at q88: step quality down before giving up.
+      for (const quality of [88, 80, 72]) {
+        out = await pipeline().webp({ quality }).toBuffer({ resolveWithObject: true });
+        ext = 'webp';
+        if (out.data.length <= spec.maxBytes) break;
+      }
     }
     if (out.data.length > spec.maxBytes) {
       throw new AppError('That image is too detailed to fit this slot\'s size limit. Try a simpler image.', 413, 'FILE_TOO_BIG');
