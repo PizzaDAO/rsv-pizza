@@ -27,6 +27,34 @@ describe('processBrandImage', () => {
     expect((await processBrandImage(src, 'og')).data.length).toBeLessThanOrEqual(1024 * 1024);
   });
 
+  it('flyer slots are 2x the canvas (2160x2880 / 2160x5880)', async () => {
+    const src = await base(1500, 900).png().toBuffer();
+    const poster = await processBrandImage(src, 'flyerPoster');
+    const rollup = await processBrandImage(src, 'flyerRollup');
+    expect([poster.width, poster.height]).toEqual([2160, 2880]);
+    expect([rollup.width, rollup.height]).toEqual([2160, 5880]);
+  });
+
+  it('steps WebP quality down (88, 80, 72) before giving up on a too-detailed flyer', async () => {
+    const w = 2160, h = 2880;
+    const raw = Buffer.alloc(w * h * 3);
+    for (let i = 0; i < raw.length; i++) raw[i] = Math.random() * 256;
+    const src = await sharp(raw, { raw: { width: w, height: h, channels: 3 } }).jpeg({ quality: 95 }).toBuffer(); // input must be < 10 MB
+    const spec = SLOT_SPECS.flyerPoster;
+    const orig = spec.maxBytes;
+    try {
+      // Noise is ~4.9 MB at q88, ~4.3 MB at q80, ~3.8 MB at q72 (sizes set by the encoder, so caps are lowered to match).
+      spec.maxBytes = 3_900_000; // only q72 fits
+      const r = await processBrandImage(src, 'flyerPoster');
+      expect(r.ext).toBe('webp');
+      expect(r.data.length).toBeLessThanOrEqual(3_900_000);
+      spec.maxBytes = 3_000_000; // nothing fits
+      await expect(processBrandImage(src, 'flyerPoster')).rejects.toMatchObject({ code: 'FILE_TOO_BIG' });
+    } finally {
+      spec.maxBytes = orig;
+    }
+  }, 60000);
+
   it('strips EXIF metadata', async () => {
     const withExif = await base(200, 200).jpeg().withExif({ IFD0: { Copyright: 'secret-author' } }).toBuffer();
     expect((await sharp(withExif).metadata()).exif).toBeDefined();

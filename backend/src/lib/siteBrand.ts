@@ -306,6 +306,7 @@ export interface BrandedSeries {
   ogImageUrl?: string | null;
   description?: string | null;
   flyerTemplateKey?: string | null;
+  siteUrl?: string | null;
   eventDate?: Date | null;
   eventStartTime?: string | null;
   eventEndTime?: string | null;
@@ -320,7 +321,7 @@ export async function brandedSeriesBySlug(slug: unknown): Promise<BrandedSeries 
       id: true, publicTags: true, slug: true, displayName: true, brandName: true,
       createFlow: true, nameTemplate: true, requireApproval: true, hideGuests: true,
       photosEnabled: true, photosPublic: true, ogImageUrl: true, description: true,
-      flyerTemplateKey: true, eventDate: true, eventStartTime: true, eventEndTime: true,
+      flyerTemplateKey: true, siteUrl: true, eventDate: true, eventStartTime: true, eventEndTime: true,
     },
   });
   return s ?? null;

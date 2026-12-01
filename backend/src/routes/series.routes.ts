@@ -13,13 +13,25 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../config/database.js';
 import { AppError } from '../middleware/error.js';
 import { isTestParty } from '../lib/testParty.js';
+import { normalizeThemeTokens } from '../lib/themeTokens.js';
+import { sanitizeFlyerArt } from '../lib/flyerArt.js';
 
 const router = Router();
+
+function publicFlyerArt(v: unknown): { poster?: string; rollup?: string } | null {
+  const a = sanitizeFlyerArt(v);
+  if (!a) return null;
+  const out: { poster?: string; rollup?: string } = {};
+  if (a.poster) out.poster = a.poster;
+  if (a.rollup) out.rollup = a.rollup;
+  return Object.keys(out).length ? out : null;
+}
 
 function toPublic(s: {
   id: string; slug: string; name: string; displayName: string; isActive: boolean;
   themeClass: string | null; logoUrl: string | null; ogImageUrl: string | null;
   flyerTemplateKey: string | null;
+  logoLightUrl?: string | null; themeTokens?: unknown; flyerArt?: unknown;
   siteUrl: string | null; brandName: string | null;
   createFlow: string | null; nameTemplate: string | null;
   description: string | null; eventType: string | null; publicTags: string[];
@@ -36,6 +48,11 @@ function toPublic(s: {
     logoUrl: s.logoUrl,
     ogImageUrl: s.ogImageUrl,
     flyerTemplateKey: s.flyerTemplateKey,
+    logoLightUrl: s.logoLightUrl ?? null,
+    // Standard flyer inputs (non-sensitive, §2.8). Tokens are re-validated on the way out; flyer
+    // art is sanitized and `bespokeKey` is dropped (only the poster/rollup URLs are public).
+    themeTokens: normalizeThemeTokens(s.themeTokens),
+    flyerArt: publicFlyerArt(s.flyerArt),
     siteUrl: s.siteUrl,
     brandName: s.brandName,
     createFlow: s.createFlow,
@@ -56,7 +73,7 @@ function toPublic(s: {
 // Only public branding columns — never internalTags.
 const PUBLIC_SELECT = {
   id: true, slug: true, name: true, displayName: true, isActive: true,
-  themeClass: true, logoUrl: true, ogImageUrl: true, flyerTemplateKey: true, siteUrl: true, brandName: true, createFlow: true, nameTemplate: true, description: true,
+  themeClass: true, logoUrl: true, ogImageUrl: true, flyerTemplateKey: true, logoLightUrl: true, themeTokens: true, flyerArt: true, siteUrl: true, brandName: true, createFlow: true, nameTemplate: true, description: true,
   eventType: true, publicTags: true, requireApproval: true, hideGuests: true,
   photosEnabled: true, photosPublic: true, eventDate: true,
   eventStartTime: true, eventEndTime: true,
