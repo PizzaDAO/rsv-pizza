@@ -58,7 +58,7 @@ describe('sameOriginLogoPath', () => {
     expect(sameOriginLogoPath(`/cdn/brand-assets/${ID}/logo/${UUID}.png`, ID)).toBe(`/cdn/brand-assets/${ID}/logo/${UUID}.png`);
     expect(sameOriginLogoPath(`/cdn/brand-assets/${ID}/logoLight/${UUID}.webp`, ID)).not.toBeNull();
     expect(sameOriginLogoPath('/brands/monad/logo.png', ID)).toBe('/brands/monad/logo.png');
-    expect(sameOriginLogoPath('https://monad.rsv.pizza/brands/monad/logo.png', ID)).toBe('/brands/monad/logo.png');
+    expect(sameOriginLogoPath('https://monad.example.org/brands/monad/logo.png', ID)).toBe('/brands/monad/logo.png');
   });
   it.each([
     'https://evil.example/logo.png', '//evil.example/brands/x/logo.png', 'https://evil.example/other/logo.png',
@@ -73,7 +73,7 @@ describe('buildStandardFlyerTemplate image URLs are same-origin only', () => {
   const fixtures: [string, StandardFlyerSeries][] = [
     ['no art, no tokens, no logo', { id: ID, siteUrl: 'https://x.example' }],
     ['art + tokens', { id: ID, siteUrl: 'https://x.example', themeTokens: tok({}), flyerArt: { poster: POSTER_ART, rollup: ROLLUP_ART } }],
-    ['absolute /brands logo', { id: ID, siteUrl: 'https://x.example', themeTokens: tok({}), logoUrl: 'https://monad.rsv.pizza/brands/monad/logo.png' }],
+    ['absolute /brands logo', { id: ID, siteUrl: 'https://x.example', themeTokens: tok({}), logoUrl: 'https://monad.example.org/brands/monad/logo.png' }],
     ['hostile art and logo', { id: ID, siteUrl: 'https://x.example', flyerArt: { poster: 'https://evil/x.png', rollup: '//evil/x.png' }, logoUrl: 'https://evil/l.png', logoLightUrl: 'javascript:alert(1)' }],
     ['other series art', { id: ID, siteUrl: 'https://x.example', flyerArt: { poster: `/cdn/brand-assets/${OTHER}/flyerPoster/${UUID}.png` } }],
     ['garbage tokens', { id: ID, siteUrl: 'https://x.example', themeTokens: { mode: 'neon' }, logoUrl: `/cdn/brand-assets/${ID}/logo/${UUID}.png` }],

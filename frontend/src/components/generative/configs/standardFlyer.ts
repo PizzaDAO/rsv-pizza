@@ -98,7 +98,7 @@ export function standardFlyerArtUrl(url: unknown, seriesId: string, format: 'pos
 
 /**
  * Logo path that is same-origin on every build, or null. An absolute https URL is reduced to its
- * /brands/ path (prod stores e.g. https://monad.rsv.pizza/brands/monad/logo.png).
+ * /brands/ path (prod stores e.g. https://monad.example.org/brands/monad/logo.png).
  */
 export function sameOriginLogoPath(url: unknown, seriesId: string): string | null {
   if (typeof url !== 'string' || !url) return null;
