@@ -62,6 +62,13 @@ describe('FlyerTab', () => {
     expect(screen.getByText('poster-generator')).toBeTruthy();
   });
 
+  it('sponsorLogoOnly (graphics edit route) keeps the gpp-only message for a non-GPP series party', () => {
+    m.state = { template: TPL, ready: true };
+    render(<FlyerTab sponsorLogoOnly />);
+    expect(screen.getByText('flyer.gppOnly')).toBeTruthy();
+    expect(screen.queryByText('poster-generator')).toBeNull();
+  });
+
   it('a non-GPP party with no template keeps the gpp-only message', () => {
     m.party = { id: 'p1', eventType: null, eventSeriesId: null };
     render(<FlyerTab />);

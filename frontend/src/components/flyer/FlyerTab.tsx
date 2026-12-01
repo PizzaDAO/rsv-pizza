@@ -42,9 +42,12 @@ export function FlyerTab({ sponsorLogoOnly }: { sponsorLogoOnly?: boolean } = {}
   }
 
   if (party.eventType !== 'gpp') {
-    // A brand party opened on the main site still gets its brand template.
-    if (!ready) return spinner;
-    if (template) return <BrandFlyerGenerators />;
+    // A brand party opened on the main site still gets its brand template (not on the
+    // sponsor-logo-only /graphics edit route, which stays GPP-only).
+    if (!sponsorLogoOnly) {
+      if (!ready) return spinner;
+      if (template) return <BrandFlyerGenerators />;
+    }
     // Only show for GPP events
     return (
       <div className="card p-8 text-center">

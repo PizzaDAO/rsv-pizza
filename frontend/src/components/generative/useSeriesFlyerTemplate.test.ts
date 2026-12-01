@@ -45,6 +45,15 @@ describe('useSeriesFlyerTemplateState', () => {
     expect(result.current).toEqual({ template: null, ready: true });
   });
 
+  it('is ready on the first render once the series are cached (no spinner flash)', async () => {
+    const first = renderHook(() => useSeriesFlyerTemplateState('doge-id'));
+    await waitFor(() => expect(first.result.current.ready).toBe(true));
+    const second = renderHook(() => useSeriesFlyerTemplateState('doge-id'));
+    expect(second.result.current.ready).toBe(true);
+    expect(second.result.current.template!.poster).toBe(DOGE_POSTER_CONFIG);
+    expect(api.fetchPublicSeriesList).toHaveBeenCalledTimes(1);
+  });
+
   it('a fetch failure gives null and ready', async () => {
     api.fetchPublicSeriesList.mockRejectedValue(new Error('boom'));
     const { result } = renderHook(() => useSeriesFlyerTemplateState('monad-id'));

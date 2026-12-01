@@ -11,6 +11,8 @@ import type { StandardFlyerSeries } from './configs/standardFlyer';
  * series is a plain (GPP) series, so callers fall back to their existing default.
  */
 let cache: Promise<Record<string, StandardFlyerSeries>> | null = null;
+/** The settled map (set once the fetch resolves or fails), so later mounts are ready on first render. */
+let settled: Record<string, StandardFlyerSeries> | null = null;
 
 async function loadSeriesById(): Promise<Record<string, StandardFlyerSeries>> {
   if (!cache) {
@@ -30,7 +32,8 @@ async function loadSeriesById(): Promise<Record<string, StandardFlyerSeries>> {
         }
         return map;
       })
-      .catch(() => ({}));
+      .catch(() => ({} as Record<string, StandardFlyerSeries>))
+      .then((map) => { settled = map; return map; });
   }
   return cache;
 }
@@ -38,6 +41,7 @@ async function loadSeriesById(): Promise<Record<string, StandardFlyerSeries>> {
 /** Test hook: forget the module-wide series cache. */
 export function resetSeriesFlyerCache() {
   cache = null;
+  settled = null;
 }
 
 export interface SeriesFlyerTemplateState {
@@ -59,6 +63,11 @@ export function useSeriesFlyerTemplateState(eventSeriesId: string | null | undef
     return () => { cancelled = true; };
   }, [eventSeriesId]);
   if (!eventSeriesId) return { template: null, ready: true };
+  // Already loaded by an earlier mount: ready immediately (no one-tick spinner).
+  if (settled) {
+    const s = settled[eventSeriesId];
+    return { template: s ? resolveFlyerTemplate(s.flyerTemplateKey, s) : null, ready: true };
+  }
   if (state.id !== eventSeriesId) return { template: null, ready: false };
   return { template: state.template, ready: true };
 }
