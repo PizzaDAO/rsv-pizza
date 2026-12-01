@@ -56,3 +56,7 @@ budget-receipts-backfill-backup-*.json
 
 # Claude Code agent worktrees (local only)
 .claude/worktrees/
+
+# wl-brands-project.mjs local state (freeze/move records)
+scripts/.wl-freeze-*.json
+scripts/.wl-move-*.json

@@ -2,6 +2,7 @@
 /// <reference types="vitest/config" />
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { readFileSync } from 'node:fs';
 
 /**
  * Substitute brand values into the static index.html so crawlers that don't run
@@ -12,6 +13,26 @@ import react from '@vitejs/plugin-react';
 function brandRuntimeEnabled(mode: string): boolean {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
   return (env.VITE_BRAND_RUNTIME || process.env.VITE_BRAND_RUNTIME || '').trim() === '1';
+}
+
+/**
+ * Multi-brand mode (wl-multi-domain PR 17b): VITE_BRAND_MULTI=1 builds the shared brands project,
+ * where the brand comes from the request host. Only that project sets it.
+ */
+function brandMultiEnabled(mode: string): boolean {
+  const env = loadEnv(mode, process.cwd(), 'VITE_');
+  return (env.VITE_BRAND_MULTI || process.env.VITE_BRAND_MULTI || '').trim() === '1';
+}
+
+/** The in-bundle fallback copy of the public brand configs (null unless multi). Read after `prebuild` refreshed it. */
+function brandSnapshotConfigs(mode: string): unknown[] | null {
+  if (!brandMultiEnabled(mode)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(new URL('./api/_brand-snapshot.json', import.meta.url), 'utf8'));
+    return Array.isArray(parsed?.configs) ? parsed.configs : [];
+  } catch {
+    return [];
+  }
 }
 
 function brandIndexHtml(mode: string): Plugin {
@@ -64,7 +85,13 @@ export default defineConfig(({ mode }) => ({
   base: '/',
   // Compile-time flag read by src/config/brand.ts. When false the runtime overlay is dead code and
   // is removed from the bundle, so builds without VITE_BRAND_RUNTIME are unchanged.
-  define: { __BRAND_RUNTIME__: JSON.stringify(brandRuntimeEnabled(mode)) },
+  // __BRAND_MULTI__ / __BRAND_SNAPSHOT__ (PR 17b) are constant false / null everywhere except the
+  // shared brands project, so the bundled-snapshot fallback is dead code and stripped elsewhere.
+  define: {
+    __BRAND_RUNTIME__: JSON.stringify(brandRuntimeEnabled(mode)),
+    __BRAND_MULTI__: JSON.stringify(brandMultiEnabled(mode)),
+    __BRAND_SNAPSHOT__: JSON.stringify(brandSnapshotConfigs(mode)),
+  },
   build: {
     // forno-81402: iPhone 8 tops out at iOS 16 (Safari 16).
     target: ['es2020', 'safari15'],

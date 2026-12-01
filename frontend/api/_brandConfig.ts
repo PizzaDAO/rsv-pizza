@@ -13,6 +13,8 @@ export interface RuntimeBrandConfig {
   description?: string | null;
   domain?: string | null;
   url?: string | null;
+  /** Hosts this brand answers on (site_url + aliases). Public: the same hosts CORS already trusts. */
+  hosts?: string[];
   logoUrl?: string | null;
   logoLightUrl?: string | null;
   faviconUrl?: string | null;
@@ -145,7 +147,46 @@ export function cleanHost(v: unknown): string {
   return HOST_RE.test(h) ? h : '';
 }
 
-/** Pick a config out of a build-time snapshot by slug (preferred) or host. */
+// ---- Multi-brand mode (VITE_BRAND_MULTI=1, wl-multi-domain PR 17b) ----
+// `effectiveBrand` is duplicated in middleware.ts and src/config/brandRuntime.ts
+// (pickBundledBrand): all three are unbundled/independent, and a parity test pins them together.
+
+export const BRAND_COOKIE = 'wl_brand';
+export const BRAND_SLUG_RE = /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$/;
+
+/** True only on VITE_BRAND_MULTI=1 deploys (the shared brands project). */
+export function brandMultiOn(env: Record<string, string | undefined> = process.env): boolean {
+  return (env.VITE_BRAND_MULTI || '').trim() === '1';
+}
+
+export type EffectiveBrand = { kind: 'slug'; slug: string } | { kind: 'host'; host: string } | null;
+
+function cookieValue(header: string | null | undefined, name: string): string | null {
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    if (part.slice(0, idx).trim() === name) return part.slice(idx + 1).trim();
+  }
+  return null;
+}
+
+/**
+ * Which brand a request is for. On `*.vercel.app` (exact suffix, so `vercel.app.evil.com` is a real
+ * host) the brand is the public `wl_brand` cookie slug, or none. On any other host it is the host
+ * itself; `?brand=` and the cookie are ignored there.
+ */
+export function effectiveBrand(hostname: string, cookieHeader: string | null | undefined): EffectiveBrand {
+  const host = (hostname || '').trim().toLowerCase().replace(/:\d+$/, '');
+  if (!host) return null;
+  if (host.endsWith('.vercel.app')) {
+    const c = cookieValue(cookieHeader, BRAND_COOKIE);
+    return c && BRAND_SLUG_RE.test(c) ? { kind: 'slug', slug: c } : null;
+  }
+  return { kind: 'host', host };
+}
+
+/** Pick a config out of a build-time snapshot by slug (preferred) or host (domain or any alias host). */
 export function pickFromSnapshot(
   snapshot: { configs?: RuntimeBrandConfig[] } | null | undefined,
   slug: string,
@@ -153,5 +194,9 @@ export function pickFromSnapshot(
 ): RuntimeBrandConfig | null {
   const list = Array.isArray(snapshot?.configs) ? snapshot!.configs! : [];
   if (slug) return list.find((c) => c && c.slug === slug) ?? null;
-  return list.find((c) => c && c.domain && c.domain.toLowerCase() === host) ?? null;
+  return (
+    list.find(
+      (c) => c && ((c.domain && c.domain.toLowerCase() === host) || (Array.isArray(c.hosts) && c.hosts.some((h) => typeof h === 'string' && h.toLowerCase() === host))),
+    ) ?? null
+  );
 }

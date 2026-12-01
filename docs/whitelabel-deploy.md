@@ -101,6 +101,27 @@ To restyle beyond name/logo:
 
 ---
 
+## 4b. Shared brands project (migration in progress)
+
+Plan: `plans/wl-multi-domain.md`. One Vercel project, `rsvpizza-brands`, will serve every brand host.
+It is built with `VITE_BRAND_RUNTIME=1` and `VITE_BRAND_MULTI=1`; the brand comes from the request
+host (DB `site_url` / `site_aliases`), not from `VITE_BRAND_SERIES_SLUG` (ignored there). rsv.pizza and
+the legacy per-brand projects are unchanged until each brand's domain is moved.
+
+- **Gate**: passwords live in `series_site_gates` (set in the super-admin series page). The middleware
+  asks the backend (`/api/site-gate`, bearer `SITE_GATE_KEY`) and sets a per-host cookie
+  `site_gate=v2.<version>.<hmac>`; a cookie from one host is rejected on every other host. Password
+  changes reach the edge within about 2 minutes. Backend or key down means a 503 page, never an open site.
+- **Previews** (`*.vercel.app`): add `?brand=<slug>` once; it sets the public `wl_brand` cookie and
+  redirects. Without a brand, previews and unknown hosts show a neutral 404. The cookie and query are
+  ignored on real hosts. Responses on vercel.app are `noindex` and never CDN-cached.
+- **Ops**: `node scripts/wl-brands-project.mjs` with `env-diff`, `setup`, `status`,
+  `move <slug> [--rollback]`, `freeze`/`unfreeze <slug>`. Everything except `status` and `env-diff` is a
+  dry run unless `--apply`. Screenshot proof before a move: `node frontend/e2e/brand-screens.mjs`.
+- The full rewrite of this doc lands in PR 18 once all four brands have moved.
+
+---
+
 ## 5. Guardrail
 
 CI (`.github/workflows/brand-check.yml`) fails PRs that add new hardcoded

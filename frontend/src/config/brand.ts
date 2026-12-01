@@ -15,7 +15,7 @@
  * (.github/workflows/brand-check.yml) enforces this for new code.
  */
 
-import { applyBrandOverlay, runtimeFlag, type RuntimeBrand } from './brandRuntime';
+import { applyBrandOverlay, pickBundledBrand, runtimeFlag, type RuntimeBrand } from './brandRuntime';
 
 const env = import.meta.env;
 
@@ -57,6 +57,15 @@ const brandDefaults = {
   /** True when this build is a white-label (non-default) brand. */
   isBranded: !!(env.VITE_BRAND_NAME || env.VITE_BRAND_DOMAIN || '').trim(),
 } as const;
+
+// Shared brands project (VITE_BRAND_MULTI=1): if /brand-config.js failed to load, fall back to the
+// copy of the public brand configs bundled into this build, picked by host (or the wl_brand cookie
+// on *.vercel.app), before the overlay below. `__BRAND_MULTI__` is a compile-time false everywhere
+// else, so this branch is stripped from every other build.
+if (__BRAND_MULTI__) {
+  const w = window as unknown as { __BRAND__?: RuntimeBrand };
+  if (!w.__BRAND__) w.__BRAND__ = pickBundledBrand(__BRAND_SNAPSHOT__, location.hostname, document.cookie);
+}
 
 /**
  * VITE_BRAND_RUNTIME=1 builds overlay the DB config (window.__BRAND__, set by the blocking

@@ -135,6 +135,11 @@ describe('helpers', () => {
     expect(cleanHost('Pizza.Example.org')).toBe('pizza.example.org');
     for (const bad of ['', 'a/b', 'x y', '<s>', undefined, 5]) expect(cleanHost(bad)).toBe('');
   });
+  it('pickFromSnapshot also matches alias hosts', () => {
+    const snap = { configs: [{ slug: 'a', domain: 'a.example.org', hosts: ['a.example.org', 'Alias.Example.org'] }] };
+    expect(pickFromSnapshot(snap, '', 'alias.example.org')?.slug).toBe('a');
+  });
+
   it('pickFromSnapshot prefers slug, else host', () => {
     const snap = { configs: [{ slug: 'a', domain: 'a.example.org' }, { slug: 'b', domain: 'b.example.org' }] };
     expect(pickFromSnapshot(snap, 'b', '')?.slug).toBe('b');
@@ -144,7 +149,7 @@ describe('helpers', () => {
   });
 });
 
-function call(query: Record<string, string> = { host: 'pizza.example.org' }) {
+function call(query: Record<string, string> = { host: 'pizza.example.org' }, reqHeaders: Record<string, string> = {}) {
   const headers: Record<string, string> = {};
   const res: any = {
     statusCode: 0,
@@ -153,7 +158,7 @@ function call(query: Record<string, string> = { host: 'pizza.example.org' }) {
     setHeader(k: string, v: string) { headers[k.toLowerCase()] = v; return res; },
     send(b: string) { res.body = b; return res; },
   };
-  return handler({ query, headers: {} } as any, res).then(() => ({ res, headers }));
+  return handler({ query, headers: reqHeaders } as any, res).then(() => ({ res, headers }));
 }
 
 describe('/brand-config.js handler', () => {
@@ -215,5 +220,68 @@ describe('/brand-config.js handler', () => {
     const { res } = await call({ host: 'a/../b' });
     expect(res.body).toBe(EMPTY_SCRIPT);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('/brand-config.js handler in multi mode', () => {
+  const realFetch = globalThis.fetch;
+  const seen: string[] = [];
+  beforeEach(() => {
+    seen.length = 0;
+    vi.stubEnv('VITE_BRAND_RUNTIME', '1');
+    vi.stubEnv('VITE_BRAND_MULTI', '1');
+    vi.stubEnv('VITE_BRAND_SERIES_SLUG', 'team1');
+    globalThis.fetch = vi.fn(async (u: any) => {
+      seen.push(String(u));
+      return new Response(JSON.stringify({ slug: 'multi', name: 'Multi Pizza' }), { status: 200 });
+    }) as any;
+  });
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    vi.unstubAllEnvs();
+  });
+
+  it('keys by the request host, ignores VITE_BRAND_SERIES_SLUG, sends x-wl-multi and the normal cache', async () => {
+    const { res, headers } = await call({ host: 'multi-a.example.org' }, { host: 'multi-a.example.org', cookie: 'wl_brand=doge' });
+    expect(res.statusCode).toBe(200);
+    expect(seen[0]).toContain('/api/brand-config?host=multi-a.example.org');
+    expect(headers['x-wl-multi']).toBe('1');
+    expect(headers['cache-control']).toBe('public, max-age=60, s-maxage=60, stale-while-revalidate=86400');
+    expect(headers['vary']).toBeUndefined();
+  });
+
+  it('uses the real Host header, not a spoofed ?host=', async () => {
+    await call({ host: 'victim.example.org' }, { host: 'multi-b.example.org' });
+    expect(seen[0]).toContain('host=multi-b.example.org');
+  });
+
+  it('on *.vercel.app the cookie slug decides, and the response is private, no-store, Vary: Cookie', async () => {
+    const { res, headers } = await call({ host: 'x-pizza-dao.vercel.app' }, { host: 'x-pizza-dao.vercel.app', cookie: 'a=1; wl_brand=doge' });
+    expect(res.statusCode).toBe(200);
+    expect(seen[0]).toContain('/api/brand-config?slug=doge');
+    expect(headers['cache-control']).toBe('private, no-store');
+    expect(headers['vary']).toBe('Cookie');
+    expect(headers['x-robots-tag']).toBe('noindex, nofollow');
+  });
+
+  it('on *.vercel.app with no cookie: an empty script, no backend call, no-store', async () => {
+    const { res, headers } = await call({ host: 'x-pizza-dao.vercel.app' }, { host: 'x-pizza-dao.vercel.app' });
+    expect(res.body).toBe(EMPTY_SCRIPT);
+    expect(seen).toHaveLength(0);
+    expect(headers['cache-control']).toBe('no-store');
+  });
+
+  it('an unknown brand on vercel.app is never CDN-cached', async () => {
+    globalThis.fetch = vi.fn(async () => new Response('{}', { status: 404 })) as any;
+    const { headers } = await call({ host: 'x-pizza-dao.vercel.app' }, { host: 'x-pizza-dao.vercel.app', cookie: 'wl_brand=nope' });
+    expect(headers['cache-control']).toBe('private, no-store');
+  });
+
+  it('is unchanged when VITE_BRAND_MULTI is off: no x-wl-multi, the cookie is ignored', async () => {
+    vi.stubEnv('VITE_BRAND_MULTI', '');
+    vi.stubEnv('VITE_BRAND_SERIES_SLUG', '');
+    const { headers } = await call({ host: 'legacy.example.org' }, { host: 'legacy.example.org', cookie: 'wl_brand=doge' });
+    expect(headers['x-wl-multi']).toBeUndefined();
+    expect(seen[0]).toContain('host=legacy.example.org');
   });
 });
