@@ -27,6 +27,14 @@ describe('processBrandImage', () => {
     expect((await processBrandImage(src, 'og')).data.length).toBeLessThanOrEqual(1024 * 1024);
   });
 
+  it('flyer slots are 2x the canvas (2160x2880 / 2160x5880)', async () => {
+    const src = await base(1500, 900).png().toBuffer();
+    const poster = await processBrandImage(src, 'flyerPoster');
+    const rollup = await processBrandImage(src, 'flyerRollup');
+    expect([poster.width, poster.height]).toEqual([2160, 2880]);
+    expect([rollup.width, rollup.height]).toEqual([2160, 5880]);
+  });
+
   it('strips EXIF metadata', async () => {
     const withExif = await base(200, 200).jpeg().withExif({ IFD0: { Copyright: 'secret-author' } }).toBuffer();
     expect((await sharp(withExif).metadata()).exif).toBeDefined();

@@ -222,7 +222,8 @@ export async function applyCreatePreset(
       : false;
 
   const pinnedApps = [...preset.pinnedApps];
-  if (series.flyerTemplateKey && !pinnedApps.includes('flyer')) pinnedApps.push('flyer');
+  // A branded series (siteUrl set) without a hand-coded flyer still gets the standard template.
+  if ((series.flyerTemplateKey || series.siteUrl) && !pinnedApps.includes('flyer')) pinnedApps.push('flyer');
 
   return {
     name,

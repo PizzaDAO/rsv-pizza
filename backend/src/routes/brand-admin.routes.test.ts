@@ -259,6 +259,13 @@ describe('settings', () => {
     expect(res.body.settings).not.toHaveProperty('logoUrl');
   });
 
+  it('GET returns flyerTemplateKey read-only at the top level (outside `settings`)', async () => {
+    m.state.series[A].flyerTemplateKey = 'team1';
+    const res = await request(app).get(`/api/brand-admin/${A}/settings`);
+    expect(res.body.flyerTemplateKey).toBe('team1');
+    expect(res.body.settings).not.toHaveProperty('flyerTemplateKey');
+  });
+
   it('updates allowlisted fields, bumps config_version, audits as series_admin with a pre-change snapshot', async () => {
     const res = await patch({ brandName: "Acme & Co's Pizza!", tagline: 'Slices for all', supportEmail: 'Help@Partner.com', hideGuests: true });
     expect(res.status).toBe(200);

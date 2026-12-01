@@ -229,6 +229,18 @@ describe('POST /api/parties create-flow presets', () => {
       expect(d.externalLinks).toEqual([{ label: 'Devpost', url: 'https://x.devpost.com' }]);
     });
 
+    it('pins the flyer app for a branded series without a hand-coded flyer key (standard template)', async () => {
+      seriesRow = { ...MONAD, flyerTemplateKey: null, siteUrl: 'https://monad.rsv.pizza' };
+      await post(body);
+      expect(created().pinnedApps).toContain('flyer');
+    });
+
+    it('does not pin flyer when the series has neither a key nor a site', async () => {
+      seriesRow = { ...MONAD, flyerTemplateKey: null, siteUrl: null };
+      await post(body);
+      expect(created().pinnedApps).not.toContain('flyer');
+    });
+
     it('default-on: the hackathons row is created in the same write (nested create), deadline = event end', async () => {
       await post(body);
       const d = created();

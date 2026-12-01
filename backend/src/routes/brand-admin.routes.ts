@@ -159,7 +159,7 @@ router.use('/:seriesId', requireAuth, scoped);
 scoped.get('/settings', wrap(async (req, res) => {
   const row = await prisma.eventSeries.findFirst({
     where: { id: req.seriesAdmin!.seriesId },
-    select: { ...BRAND_SETTINGS_SELECT, logoUrl: true, logoLightUrl: true, faviconUrl: true, ogImageUrl: true, flyerArt: true },
+    select: { ...BRAND_SETTINGS_SELECT, logoUrl: true, logoLightUrl: true, faviconUrl: true, ogImageUrl: true, flyerArt: true, flyerTemplateKey: true },
   });
   if (!row) throw new AppError('Not found', 404, 'NOT_FOUND');
   // Read-only current image URLs for the settings page (they are written only by the upload endpoints).
@@ -169,7 +169,8 @@ scoped.get('/settings', wrap(async (req, res) => {
     favicon: (row as any).faviconUrl ?? null, og: (row as any).ogImageUrl ?? null,
     flyerPoster: art?.poster ?? null, flyerRollup: art?.rollup ?? null,
   };
-  res.json({ settings: pickSettings(row as any), assets });
+  // flyerTemplateKey is read-only context (top level, outside `settings`, so the PATCH allowlist is untouched).
+  res.json({ settings: pickSettings(row as any), assets, flyerTemplateKey: (row as any).flyerTemplateKey ?? null });
 }));
 
 scoped.patch('/settings', settingsLimit, wrap(async (req, res) => {

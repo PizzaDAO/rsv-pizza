@@ -47,14 +47,14 @@ interface SlotSpec {
   maxBytes: number;
 }
 
-// Flyer sizes are the canvas sizes of POSTER_CONFIG / ROLLUP_CONFIG (1080x1440, 1080x2940).
+// Flyer sizes are the canvas sizes of POSTER_CONFIG / ROLLUP_CONFIG at 2x (2160x2880, 2160x5880), matching the bespoke brand templates; the standard flyer scales the art to the canvas.
 export const SLOT_SPECS: Record<AssetSlot, SlotSpec> = {
   logo: { target: { column: 'logoUrl' }, width: 1024, height: 512, fit: 'inside', maxBytes: MAX_ASSET_BYTES },
   logoLight: { target: { column: 'logoLightUrl' }, width: 1024, height: 512, fit: 'inside', maxBytes: MAX_ASSET_BYTES },
   favicon: { target: { column: 'faviconUrl' }, width: 256, height: 256, fit: 'cover', maxBytes: MAX_ASSET_BYTES },
   og: { target: { column: 'ogImageUrl' }, width: 1200, height: 630, fit: 'cover', maxBytes: 1024 * 1024 },
-  flyerPoster: { target: { flyerKey: 'poster' }, width: 1080, height: 1440, fit: 'cover', maxBytes: MAX_ASSET_BYTES },
-  flyerRollup: { target: { flyerKey: 'rollup' }, width: 1080, height: 2940, fit: 'cover', maxBytes: MAX_ASSET_BYTES },
+  flyerPoster: { target: { flyerKey: 'poster' }, width: 2160, height: 2880, fit: 'cover', maxBytes: MAX_ASSET_BYTES },
+  flyerRollup: { target: { flyerKey: 'rollup' }, width: 2160, height: 5880, fit: 'cover', maxBytes: MAX_ASSET_BYTES },
 };
 
 export const isSlot = (v: unknown): v is AssetSlot => typeof v === 'string' && (SLOTS as readonly string[]).includes(v);
