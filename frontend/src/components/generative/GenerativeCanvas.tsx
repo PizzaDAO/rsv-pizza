@@ -483,8 +483,12 @@ export function GenerativeCanvas({ config }: GenerativeCanvasProps) {
     if (!fullResImgRef.current) {
       setDownloadingHiRes(true);
       try {
-        const img = await loadImg(config.fullResUrl);
-        fullResImgRef.current = img;
+        // Standard art is partner-uploaded: a failed load falls back to the page colour (renderCanvas).
+        const img = await loadImg(config.fullResUrl).catch((e) => {
+          if (config.standard) return null;
+          throw e;
+        });
+        if (img) fullResImgRef.current = img;
       } finally {
         setDownloadingHiRes(false);
       }
@@ -572,6 +576,7 @@ export function GenerativeCanvas({ config }: GenerativeCanvasProps) {
           position: 'relative',
           fontFamily: '"Comic Sans MS", "Comic Sans", cursive',
           overflow: 'hidden',
+          ...(config.standard ? { background: config.standard.pageColor } : {}),
         }}
       >
         {/* Template background */}
@@ -580,7 +585,34 @@ export function GenerativeCanvas({ config }: GenerativeCanvasProps) {
           alt=""
           style={{ width: '100%', height: '100%', display: 'block' }}
           crossOrigin="anonymous"
+          onError={config.standard ? (e) => { e.currentTarget.style.visibility = 'hidden'; } : undefined}
         />
+
+        {/* Standard template layers (mirrors drawStandardLayers in the full-res render) */}
+        {config.standard && (
+          <>
+            <div
+              style={{
+                position: 'absolute', left: 0, width: '100%', pointerEvents: 'none',
+                top: config.standard.band.y, height: config.standard.band.height,
+                background: config.standard.band.color,
+              }}
+            />
+            {config.standard.logo && (
+              <img
+                src={config.standard.logo.src}
+                alt=""
+                crossOrigin="anonymous"
+                onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }}
+                style={{
+                  position: 'absolute', pointerEvents: 'none', objectFit: 'contain',
+                  left: config.standard.logo.x, top: config.standard.logo.y,
+                  width: config.standard.logo.w, height: config.standard.logo.h,
+                }}
+              />
+            )}
+          </>
+        )}
 
         {config.dogeSpeak && dogePhrases && (
           <DogeSpeakOverlay

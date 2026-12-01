@@ -9,6 +9,9 @@ import { TEAM1_POSTER_CONFIG } from './team1PosterConfig';
 import { TEAM1_ROLLUP_CONFIG } from './team1RollupConfig';
 import { SWC_POSTER_CONFIG } from './swcPosterConfig';
 import { SWC_ROLLUP_CONFIG } from './swcRollupConfig';
+import { STANDARD_FLYER_KEY, buildStandardFlyerTemplate, type StandardFlyerSeries } from './standardFlyer';
+
+export { STANDARD_FLYER_KEY };
 
 /**
  * White-label flyer template registry (Phase 2c). A series picks its template by
@@ -31,7 +34,26 @@ export const FLYER_TEMPLATES: Record<string, FlyerTemplate> = {
 
 export const DEFAULT_FLYER_TEMPLATE: FlyerTemplate = FLYER_TEMPLATES.gpp;
 
-export function resolveFlyerTemplate(key: string | null | undefined): FlyerTemplate | null {
+/**
+ * Resolution order:
+ *  1. a registered bespoke key returns that exact registry object (series ignored);
+ *  2. 'standard', or no/unknown key on a branded series (siteUrl set), builds the standard template;
+ *  3. otherwise null (GPP series and series-less parties keep the GPP/avax logic).
+ */
+export function resolveFlyerTemplate(
+  key: string | null | undefined,
+  series?: StandardFlyerSeries | null,
+): FlyerTemplate | null {
   if (key && FLYER_TEMPLATES[key]) return FLYER_TEMPLATES[key];
+  if (series && (key === STANDARD_FLYER_KEY || !!series.siteUrl)) return buildStandardFlyerTemplate(series);
   return null;
+}
+
+export type FlyerTemplateMode = 'bespoke' | 'standard' | 'none';
+
+/** Which kind of flyer a series gets (drives the brand-admin Flyers section copy). */
+export function flyerTemplateMode(key: string | null | undefined, siteUrl: string | null | undefined): FlyerTemplateMode {
+  if (key && FLYER_TEMPLATES[key]) return 'bespoke';
+  if (key === STANDARD_FLYER_KEY || !!siteUrl) return 'standard';
+  return 'none';
 }

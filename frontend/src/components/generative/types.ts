@@ -43,7 +43,22 @@ export interface FlyerQrConfig {
   radius?: number;
 }
 
+/**
+ * Standard template layers (brand series without a hand-coded flyer). Painted around the template
+ * image; absent (undefined) on every bespoke config, so bespoke render paths are unchanged.
+ */
+export interface StandardLayers {
+  /** Fill under the art (shows when there is no art or the art is transparent). */
+  pageColor: string;
+  /** Solid info band over the bottom of the art. */
+  band: { y: number; height: number; color: string };
+  /** Contain-fit series logo, only when no art is uploaded. `src` is same-origin by construction. */
+  logo?: { src: string; x: number; y: number; w: number; h: number };
+}
+
 export interface FormatConfig {
+  /** Standard template only: page fill, info band and logo layers (see StandardLayers). */
+  standard?: StandardLayers;
   /** Draw a QR code to the event page at this spot (user can toggle it off). */
   qr?: FlyerQrConfig;
   /** Doge templates only: draw Much-Wow style doge-speak phrases at these slots. */

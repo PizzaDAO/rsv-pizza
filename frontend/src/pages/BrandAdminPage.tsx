@@ -36,6 +36,7 @@ const tabPath = (k: TabKey) => (k === 'identity' ? '/brand-admin' : `/brand-admi
 const SeriesAdmin: React.FC<{ series: BrandAdminSeries; tab: TabKey }> = ({ series, tab }) => {
   const [settings, setSettings] = useState<BrandSettings | null>(null);
   const [assets, setAssets] = useState<BrandAssets | null>(null);
+  const [flyerTemplateKey, setFlyerTemplateKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [visited, setVisited] = useState<Set<TabKey>>(() => new Set([tab]));
 
@@ -45,6 +46,7 @@ const SeriesAdmin: React.FC<{ series: BrandAdminSeries; tab: TabKey }> = ({ seri
       const res = await fetchBrandSettings(series.id);
       setSettings(res.settings);
       setAssets(res.assets);
+      setFlyerTemplateKey(res.flyerTemplateKey ?? null);
     } catch (e) {
       setError(describeApiError(e));
     }
@@ -72,7 +74,7 @@ const SeriesAdmin: React.FC<{ series: BrandAdminSeries; tab: TabKey }> = ({ seri
     <>
       {panel('identity', <IdentityPanel seriesId={series.id} settings={settings} onSaved={setSettings} />)}
       {panel('look', <ThemePanel seriesId={series.id} settings={settings} onSaved={setSettings} />)}
-      {panel('images', <ImagesPanel seriesId={series.id} assets={assets} onChanged={onAssetChanged} />)}
+      {panel('images', <ImagesPanel seriesId={series.id} assets={assets} onChanged={onAssetChanged} themeTokens={settings.themeTokens} siteUrl={settings.siteUrl} flyerTemplateKey={flyerTemplateKey} />)}
       {panel('checklist', <ChecklistPanel seriesId={series.id} />)}
       {panel('events', <EventsPanel seriesId={series.id} alertsEnabled={series.actorKind === 'series_admin' ? series.alertsEnabled : null} />)}
       {panel('domain', <DomainPanel seriesId={series.id} isSuperAdmin={series.actorKind === 'super_admin'} />)}

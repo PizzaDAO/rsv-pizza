@@ -11,6 +11,9 @@ import { TEAM1_POSTER_CONFIG } from './configs/team1PosterConfig';
 import { TEAM1_ROLLUP_CONFIG } from './configs/team1RollupConfig';
 import { SWC_POSTER_CONFIG } from './configs/swcPosterConfig';
 import { SWC_ROLLUP_CONFIG } from './configs/swcRollupConfig';
+import { STANDARD_POSTER_CONFIG } from './configs/standardPosterConfig';
+import { STANDARD_ROLLUP_CONFIG } from './configs/standardRollupConfig';
+import { buildStandardFlyerTemplate } from './configs/standardFlyer';
 
 describe('flyerEventUrl', () => {
   it('prefers the custom URL slug on the brand domain', () => {
@@ -25,7 +28,7 @@ describe('flyerEventUrl', () => {
 });
 
 describe('flyer QR configs', () => {
-  const configs = [POSTER_CONFIG, ROLLUP_CONFIG, AVAX_POSTER_CONFIG, AVAX_ROLLUP_CONFIG, DOGE_POSTER_CONFIG, DOGE_ROLLUP_CONFIG, TEAM1_POSTER_CONFIG, TEAM1_ROLLUP_CONFIG, SWC_POSTER_CONFIG, SWC_ROLLUP_CONFIG];
+  const configs = [POSTER_CONFIG, ROLLUP_CONFIG, AVAX_POSTER_CONFIG, AVAX_ROLLUP_CONFIG, DOGE_POSTER_CONFIG, DOGE_ROLLUP_CONFIG, TEAM1_POSTER_CONFIG, TEAM1_ROLLUP_CONFIG, SWC_POSTER_CONFIG, SWC_ROLLUP_CONFIG, STANDARD_POSTER_CONFIG, STANDARD_ROLLUP_CONFIG, ...Object.values(buildStandardFlyerTemplate({ id: 'qr-test', siteUrl: 'x' }))];
 
   it.each(configs.map((c) => [c.id, c] as const))('%s has an in-bounds, print-sized QR', (_id, c) => {
     const q = c.qr!;
@@ -57,4 +60,19 @@ describe('flyer QR configs', () => {
       expect(overlap).toBe(false);
     }
   });
+});
+
+describe('standard flyer layout', () => {
+  const built = buildStandardFlyerTemplate({ id: 'qr-test', siteUrl: 'x' });
+  it.each([['poster', STANDARD_POSTER_CONFIG], ['rollup', STANDARD_ROLLUP_CONFIG], ['built poster', built.poster], ['built rollup', built.rollup]] as const)(
+    '%s: QR, text and sponsors sit inside the info band',
+    (_n, c) => {
+      const band = (c.standard ?? (c === STANDARD_POSTER_CONFIG ? { band: { y: 960, height: 480 } } : { band: { y: 1800, height: 1140 } })).band;
+      expect(c.qr!.y).toBeGreaterThanOrEqual(band.y);
+      expect(c.qr!.y + c.qr!.size).toBeLessThanOrEqual(band.y + band.height);
+      for (const f of c.textFields) expect(f.defaultY).toBeGreaterThanOrEqual(band.y);
+      expect(c.sponsorBox.defaultY).toBeGreaterThanOrEqual(band.y);
+      expect(c.sponsorBox.defaultY + c.sponsorBox.height).toBeLessThanOrEqual(band.y + band.height);
+    },
+  );
 });

@@ -143,6 +143,10 @@ export interface PublicSeriesWithId extends PublicSeries {
   flyerTemplateKey: string | null;
   siteUrl: string | null;
   brandName: string | null;
+  // Standard flyer inputs (self-serve PR 15). Optional: absent on older backends.
+  themeTokens?: unknown;
+  flyerArt?: { poster?: string; rollup?: string } | null;
+  logoLightUrl?: string | null;
 }
 
 export async function fetchPublicSeriesList(): Promise<{ series: PublicSeriesWithId[] }> {

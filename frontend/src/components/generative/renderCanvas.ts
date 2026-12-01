@@ -1,4 +1,4 @@
-import type { FormatConfig, CanvasPositions } from './types';
+import type { FormatConfig, CanvasPositions, StandardLayers } from './types';
 import { drawFlyerQr } from './flyerQr';
 import { drawDogeSpeak, ensureDogeFont, type DogePhrase } from './dogeSpeak';
 import {
@@ -27,6 +27,39 @@ export interface RenderCanvasOptions {
   qrUrl?: string | null;
 }
 
+type Ctx2D = Pick<CanvasRenderingContext2D, 'fillRect' | 'drawImage'> & { fillStyle: string | CanvasGradient | CanvasPattern };
+
+/**
+ * Standard template layers (config.standard only; a no-op when `std` is undefined, so bespoke
+ * templates are untouched). Call with phase 'before' ahead of the template image (page fill) and
+ * 'after' once the art is drawn (info band, then the logo when there is no art).
+ * Coordinates are canvas px multiplied by `s`.
+ */
+export function drawStandardLayers(
+  ctx: Ctx2D,
+  std: StandardLayers | undefined,
+  s: number,
+  logoImg: { width: number; height: number } | null,
+  phase: 'before' | 'after',
+  size: { w: number; h: number },
+): void {
+  if (!std) return;
+  if (phase === 'before') {
+    ctx.fillStyle = std.pageColor;
+    ctx.fillRect(0, 0, size.w, size.h);
+    return;
+  }
+  ctx.fillStyle = std.band.color;
+  ctx.fillRect(0, std.band.y * s, size.w, std.band.height * s);
+  if (std.logo && logoImg && logoImg.width > 0 && logoImg.height > 0) {
+    const l = std.logo;
+    const fit = Math.min(l.w / logoImg.width, l.h / logoImg.height);
+    const dw = logoImg.width * fit * s;
+    const dh = logoImg.height * fit * s;
+    ctx.drawImage(logoImg as CanvasImageSource, (l.x + l.w / 2) * s - dw / 2, (l.y + l.h / 2) * s - dh / 2, dw, dh);
+  }
+}
+
 /**
  * Render the generative canvas (poster or rollup) to an offscreen canvas.
  * When scaleFactor is provided, all coordinates and sizes are multiplied by it
@@ -47,8 +80,18 @@ export async function renderCanvas(opts: RenderCanvasOptions): Promise<HTMLCanva
 
   // 1) Draw template
   const templateSrc = scaleFactor > 1 ? config.fullResUrl : config.templatePath;
-  const templateImg = await loadImg(templateSrc);
-  ctx.drawImage(templateImg, 0, 0, w, h);
+  const std = config.standard;
+  drawStandardLayers(ctx, std, s, null, 'before', { w, h });
+  if (std) {
+    // Standard art is partner-uploaded: a failed art or logo load must not break the download.
+    try { ctx.drawImage(await loadImg(templateSrc), 0, 0, w, h); } catch { /* page colour shows */ }
+    let logoImg: HTMLImageElement | null = null;
+    if (std.logo) { try { logoImg = await loadImg(std.logo.src); } catch { logoImg = null; } }
+    drawStandardLayers(ctx, std, s, logoImg, 'after', { w, h });
+  } else {
+    const templateImg = await loadImg(templateSrc);
+    ctx.drawImage(templateImg, 0, 0, w, h);
+  }
 
   if (config.dogeSpeak && dogePhrases?.length) {
     await ensureDogeFont();
