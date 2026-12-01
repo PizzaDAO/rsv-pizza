@@ -16,8 +16,8 @@ app.use(errorHandler);
 
 const ROW = {
   id: 's1', slug: 'monad', name: 'monad', displayName: 'Monad', isActive: true,
-  themeClass: null, logoUrl: 'https://monad.rsv.pizza/brands/monad/logo.png', logoLightUrl: '/cdn/brand-assets/s1/logoLight/a.png',
-  ogImageUrl: null, flyerTemplateKey: null, siteUrl: 'https://monad.rsv.pizza', brandName: 'Monad Pizza',
+  themeClass: null, logoUrl: 'https://monad.example.org/brands/monad/logo.png', logoLightUrl: '/cdn/brand-assets/s1/logoLight/a.png',
+  ogImageUrl: null, flyerTemplateKey: null, siteUrl: 'https://monad.example.org', brandName: 'Monad Pizza',
   createFlow: 'hackathon', nameTemplate: null, description: null, eventType: null, publicTags: ['t'],
   requireApproval: false, hideGuests: false, photosEnabled: true, photosPublic: true,
   eventDate: null, eventStartTime: null, eventEndTime: null,

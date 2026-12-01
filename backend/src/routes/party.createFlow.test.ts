@@ -230,7 +230,7 @@ describe('POST /api/parties create-flow presets', () => {
     });
 
     it('pins the flyer app for a branded series without a hand-coded flyer key (standard template)', async () => {
-      seriesRow = { ...MONAD, flyerTemplateKey: null, siteUrl: 'https://monad.rsv.pizza' };
+      seriesRow = { ...MONAD, flyerTemplateKey: null, siteUrl: 'https://monad.example.org' };
       await post(body);
       expect(created().pinnedApps).toContain('flyer');
     });
