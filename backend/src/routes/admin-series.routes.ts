@@ -7,6 +7,9 @@
  *   GET    /api/admin/series                       List all series (incl. inactive)
  *   POST   /api/admin/series                       Create a series
  *   PATCH  /api/admin/series/:id                   Update a series
+ *     `sitePassword` (write-only): a string of 8-200 chars sets the site gate password, null clears it.
+ *     Stored as a bcrypt hash in series_site_gates (version + 1); audited as `gate.update` without the
+ *     secret. GET returns `sitePasswordSet` (boolean) per row, never the hash.
  * Every create/update also writes a `series_audit` row (actor, changed fields, pre-change snapshot).
  * `emailDomainVerifiedAt` / `resendDomainId` are server-written: they are never read from a request body.
  *
@@ -36,10 +39,16 @@ import {
 } from '../lib/seriesEmailFields.js';
 import { UUID_RE } from '../lib/seriesAccess.js';
 import { writeSeriesAudit, diffSeries, snapshotOf } from '../lib/seriesAudit.js';
+import { hashSecret } from '../lib/secretHash.js';
+import { invalidateSiteBrandCache } from '../lib/siteBrand.js';
 import { superAdminThemeTokens } from '../lib/seriesBrandSettings.js';
 import {
   SERIES_ADMIN_ROLES, listSeriesAdmins, inviteSeriesAdmin, resendSeriesInvite, revokeSeriesAdmin, setSeriesAdminAlerts,
 } from '../lib/seriesAdmins.js';
+
+/** New site gate passwords: 8-200 chars (imported legacy passwords bypass the minimum). */
+export const MIN_SITE_PASSWORD_LENGTH = 8;
+export const MAX_SITE_PASSWORD_LENGTH = 200;
 
 const router = Router();
 router.use(requireAuth);
@@ -113,7 +122,12 @@ function bool(v: unknown): boolean | undefined {
 
 router.get('/', async (_req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const series = await prisma.eventSeries.findMany({ orderBy: [{ createdAt: 'asc' }] });
+    const rows = await prisma.eventSeries.findMany({
+      orderBy: [{ createdAt: 'asc' }],
+      include: { siteGate: { select: { passwordHash: true } } },
+    });
+    // The hash is reduced to a boolean here and never leaves the backend.
+    const series = rows.map(({ siteGate, ...rest }) => ({ ...rest, sitePasswordSet: !!siteGate?.passwordHash }));
     res.json({ series });
   } catch (error) {
     next(error);
@@ -247,8 +261,41 @@ router.patch('/:id', async (req: AuthRequest, res: Response, next: NextFunction)
     }
     data.configVersion = { increment: 1 };
 
+    // Site gate password (write-only). Validated and hashed before the transaction (bcrypt is slow).
+    let gateHash: string | null | undefined;
+    let gateChanged = false;
+    if (b.sitePassword !== undefined) {
+      if (b.sitePassword === null) gateHash = null;
+      else if (typeof b.sitePassword === 'string' && b.sitePassword.length >= MIN_SITE_PASSWORD_LENGTH && b.sitePassword.length <= MAX_SITE_PASSWORD_LENGTH) {
+        gateHash = await hashSecret(b.sitePassword);
+      } else {
+        throw new AppError(`sitePassword must be ${MIN_SITE_PASSWORD_LENGTH}-${MAX_SITE_PASSWORD_LENGTH} characters, or null to remove it`, 400, 'VALIDATION_ERROR');
+      }
+    }
+
     const series = await prisma.$transaction(async (tx) => {
       const updated = await tx.eventSeries.update({ where: { id: req.params.id }, data });
+      if (gateHash !== undefined) {
+        const existing = await tx.seriesSiteGate.findUnique({ where: { seriesId: updated.id }, select: { passwordHash: true } });
+        const wasGated = !!existing?.passwordHash;
+        // Clearing a gate that was never set is a no-op (no row, no audit).
+        if (existing || gateHash !== null) {
+          await tx.seriesSiteGate.upsert({
+            where: { seriesId: updated.id },
+            create: { seriesId: updated.id, passwordHash: gateHash, updatedBy: req.userEmail || 'unknown' },
+            update: { passwordHash: gateHash, version: { increment: 1 }, updatedAt: new Date(), updatedBy: req.userEmail || 'unknown' },
+          });
+          // Never the hash, the password or its length.
+          await writeSeriesAudit(tx, {
+            seriesId: updated.id,
+            actorEmail: req.userEmail || 'unknown',
+            actorKind: 'super_admin',
+            action: 'gate.update',
+            changes: { gated: { old: wasGated, new: gateHash !== null } },
+          });
+          gateChanged = true;
+        }
+      }
       const changes = diffSeries(before as any, updated as any);
       await writeSeriesAudit(tx, {
         seriesId: updated.id,
@@ -268,6 +315,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response, next: NextFunction)
       }
       return updated;
     });
+    if (gateChanged) invalidateSiteBrandCache();
     res.json(warnings.length ? { series, warnings } : { series });
   } catch (error: any) {
     if (error?.code === 'P2025') return next(new AppError('Series not found', 404, 'NOT_FOUND'));

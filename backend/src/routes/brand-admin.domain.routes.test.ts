@@ -30,7 +30,7 @@ import { setInviteLimitStore } from '../lib/seriesInviteLimit.js';
 import { setDomainAdaptersForTest, DomainApiError, type VercelAdapter, type ResendAdapter, type DnsAdapter, type ResendDomain } from '../lib/domainAdapters.js';
 import { brand } from '../config/brand.js';
 import { normalizePartnerHost } from '../lib/domainHost.js';
-import { brandProjectFor } from '../lib/domainService.js';
+import { brandProjectFor, isSharedBrandProject } from '../lib/domainService.js';
 
 const app = express();
 app.use(express.json());
@@ -176,6 +176,28 @@ describe('host validation', () => {
     process.env.RESERVED_DOMAINS = 'bigcorp.example.org';
     expect(() => normalizePartnerHost('x.bigcorp.example.org')).toThrow();
     delete process.env.RESERVED_DOMAINS;
+  });
+});
+
+describe('BRAND_VERCEL_PROJECTS "*" default (shared brands project)', () => {
+  it('uses "*" for slugs without their own entry; a per-slug entry wins', () => {
+    process.env.BRAND_VERCEL_PROJECTS = JSON.stringify({ '*': 'rsvpizza-brands', acme: 'prj_acme' });
+    expect(brandProjectFor('acme')).toBe('prj_acme');
+    expect(brandProjectFor('new-brand')).toBe('rsvpizza-brands');
+    expect(isSharedBrandProject('rsvpizza-brands')).toBe(true);
+    expect(isSharedBrandProject('prj_acme')).toBe(false);
+    expect(isSharedBrandProject(null)).toBe(false);
+  });
+  it('an invalid "*" is ignored, and no "*" means no shared project', () => {
+    process.env.BRAND_VERCEL_PROJECTS = JSON.stringify({ '*': '../x?y' });
+    expect(brandProjectFor('anything')).toBeNull();
+    process.env.BRAND_VERCEL_PROJECTS = JSON.stringify({ acme: 'prj_acme' });
+    expect(brandProjectFor('other')).toBeNull();
+    expect(isSharedBrandProject('prj_acme')).toBe(false);
+  });
+  it('"*" does not make prototype keys resolve (slug "constructor")', () => {
+    process.env.BRAND_VERCEL_PROJECTS = JSON.stringify({ acme: 'prj_acme' });
+    expect(brandProjectFor('constructor')).toBeNull();
   });
 });
 
@@ -407,6 +429,22 @@ describe('web domain: attach / cutover / rollback are super-admin only', () => {
     const again = await request(app).post(base('/domain/rollback'));
     expect(again.body.changed).toBe(false);
     expect(audits('domain.rollback')).toHaveLength(1);
+  });
+
+  it('on the shared project, cutover and rollback omit the VITE_BRAND_DOMAIN steps (legacy projects keep them)', async () => {
+    process.env.BRAND_VERCEL_PROJECTS = JSON.stringify({ '*': 'prj_acme' });
+    pending('attached');
+    as('boss@example.org');
+    ad.f.txt = ['rsvpizza-verify=tk'];
+    ad.f.vercelDomains.set('events.partner.example.org', { verified: true, redirect: null });
+    const cut = await request(app).post(base('/domain/cutover')).send({});
+    expect(cut.status).toBe(200);
+    expect(cut.body.steps.join(' ')).not.toMatch(/VITE_BRAND_DOMAIN/);
+    expect(cut.body.steps.join(' ')).toMatch(/Reown/);
+    expect(cut.body.steps.join(' ')).toMatch(/log in once more/);
+    const back = await request(app).post(base('/domain/rollback'));
+    expect(back.status).toBe(200);
+    expect(back.body.steps.join(' ')).not.toMatch(/VITE_BRAND_DOMAIN/);
   });
 
   it('503 NOT_CONFIGURED when the Vercel secrets are missing; nothing is written', async () => {

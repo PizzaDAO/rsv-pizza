@@ -59,17 +59,43 @@ function upstream<T>(p: Promise<T>, what: string): Promise<T> {
 
 // ---------- config ----------
 
-/** `BRAND_VERCEL_PROJECTS`: JSON object `{"<series slug>": "<Vercel project id or name>"}`. */
-export function brandProjectFor(slug: string): string | null {
+const PROJECT_RE = /^[A-Za-z0-9_.-]{1,100}$/;
+
+function projectMap(): Record<string, unknown> | null {
   const raw = process.env.BRAND_VERCEL_PROJECTS;
   if (!raw) return null;
   try {
     const map = JSON.parse(raw);
-    const v = map && typeof map === 'object' && !Array.isArray(map) ? map[slug] : null;
-    return typeof v === 'string' && /^[A-Za-z0-9_.-]{1,100}$/.test(v) ? v : null;
+    return map && typeof map === 'object' && !Array.isArray(map) ? map : null;
   } catch {
     return null;
   }
+}
+
+function validProject(v: unknown): string | null {
+  return typeof v === 'string' && PROJECT_RE.test(v) ? v : null;
+}
+
+/**
+ * `BRAND_VERCEL_PROJECTS`: JSON object `{"<series slug>": "<Vercel project id or name>"}`. The
+ * optional `"*"` key is the default project for any slug without its own entry (the shared
+ * `rsvpizza-brands` project); a per-slug entry always wins.
+ */
+export function brandProjectFor(slug: string): string | null {
+  const map = projectMap();
+  if (!map) return null;
+  const own = Object.prototype.hasOwnProperty.call(map, slug) ? validProject(map[slug]) : null;
+  return own ?? validProject(map['*']);
+}
+
+/**
+ * True when `project` is the shared default (`"*"`). The shared project reads the brand from the
+ * request host, so cutover/rollback skip the "set VITE_BRAND_DOMAIN and redeploy" steps there.
+ */
+export function isSharedBrandProject(project: string | null): boolean {
+  if (!project) return false;
+  const map = projectMap();
+  return !!map && validProject(map['*']) === project;
 }
 
 /** Max partner sending domains (the Resend plan's domain cap minus our own). Default 5. */
@@ -403,7 +429,9 @@ export async function cutoverDomain(args: { seriesId: string; actor: Actor; redi
   if (!redirected && oldHost && oldHost !== host && args.redirectOld !== false) {
     steps.push(`Set ${oldHost} to redirect (308) to ${host}: Vercel > ${project ?? 'the brand project'} > Settings > Domains. The old domain stays attached for printed flyer QR codes.`);
   }
-  steps.push(`Update the VITE_BRAND_DOMAIN env var to ${host} on the ${project ?? 'brand'} Vercel project (Production and Preview) and redeploy production, so the OG preview rewriter and event pages use the new domain. This is not done automatically.`);
+  if (!isSharedBrandProject(project)) {
+    steps.push(`Update the VITE_BRAND_DOMAIN env var to ${host} on the ${project ?? 'brand'} Vercel project (Production and Preview) and redeploy production, so the OG preview rewriter and event pages use the new domain. This is not done automatically.`);
+  }
   steps.push(`Add https://${host} to the Reown / WalletConnect allowed domains.`);
   steps.push('Tell the brand\'s users they will need to log in once more on the new domain.');
   return domainView({ ...row, siteUrl: newOrigin, siteAliases: aliases, pendingDomainStatus: 'live' }, { steps, changed: true, checks: checked.checks ?? undefined });
@@ -453,7 +481,9 @@ export async function rollbackDomain(args: { seriesId: string; actor: Actor }) {
     } catch { /* manual step below */ }
   }
   if (!cleared) steps.push(`Remove the redirect on ${oldHost}: Vercel > ${project ?? 'the brand project'} > Settings > Domains.`);
-  steps.push(`If you changed VITE_BRAND_DOMAIN during the cutover, set it back to ${oldHost} and redeploy production.`);
+  if (!isSharedBrandProject(project)) {
+    steps.push(`If you changed VITE_BRAND_DOMAIN during the cutover, set it back to ${oldHost} and redeploy production.`);
+  }
   return domainView({ ...row, siteUrl: restored, siteAliases: aliases, pendingDomainStatus: 'ready' }, { steps, changed: true });
 }
 

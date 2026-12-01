@@ -70,6 +70,7 @@ import leaderboardRoutes from './routes/leaderboard.routes.js';
 import publicLeaderboardRoutes from './routes/publicLeaderboard.routes.js';
 import seriesRoutes from './routes/series.routes.js';
 import brandConfigRoutes from './routes/brandConfig.routes.js';
+import siteGateRoutes from './routes/siteGate.routes.js';
 import serviceTelegramRoutes from './routes/service-telegram.routes.js'; // PizzaDAO app send-only Telegram proxy (x-pizzadao-telegram-key gate)
 import pizzadaoLinkRoutes from './routes/pizzadao-link.routes.js';
 import serviceRoutes from './routes/service.routes.js'; // PizzaDAO member app service-to-service (x-service-key gate)
@@ -334,6 +335,7 @@ app.use('/api/pizza-index', pricePriorsRoutes); // basil-14648 P2: /priors and /
 app.use('/api/pizza-index', publicPizzaIndexRouter); // sfincione-40417: public aggregates only (n>=3 parties, GPP 2026), cached 1h
 app.use('/api/leaderboard', publicLeaderboardRoutes); // stromboli-71593: public /leaderboard ranking GPP parties + countries
 app.use('/api/brand-config', brandConfigRoutes); // white-label: public runtime brand config (host or slug), CDN-cacheable
+app.use('/api/site-gate', siteGateRoutes); // wl-multi-domain: per-host site gate state + verify (bearer SITE_GATE_KEY, server-to-server)
 app.use('/api/series', seriesRoutes); // white-label: public read-only event-series branding config
 app.use('/api/cron', brandAssetsCronRouter); // brand-uploads tmp cleanup (CRON_SECRET)
 app.use('/api/cron', domainsCronRouter); // partner domain + sending-domain rechecks (CRON_SECRET)

@@ -451,6 +451,7 @@ model EventSeries {
   parties           Party[]
   checklistDefaults ChecklistDefault[]
   admins            SeriesAdmin[]
+  siteGate          SeriesSiteGate?
   audit             SeriesAudit[]
 
   @@map("event_series")
@@ -481,6 +482,20 @@ model SeriesAdmin {
   @@index([email], map: "series_admins_email_idx")
   @@index([inviteTokenHash], map: "series_admins_invite_token_hash_idx")
   @@map("series_admins")
+}
+
+// wl-multi-domain: per-series site gate password (bcrypt hash; NULL = gate off). Backend-only
+// (RLS on, no anon/authenticated grants). `version` is bumped on every set/clear and is part of the
+// gate cookie HMAC, so a change invalidates old cookies.
+model SeriesSiteGate {
+  seriesId     String      @id @map("series_id") @db.Uuid
+  series       EventSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  passwordHash String?     @map("password_hash")
+  version      Int         @default(1)
+  updatedAt    DateTime    @default(now()) @map("updated_at") @db.Timestamptz
+  updatedBy    String?     @map("updated_by")
+
+  @@map("series_site_gates")
 }
 
 // Append-only audit log of brand/series writes (backend-only, same lockdown as series_admins).

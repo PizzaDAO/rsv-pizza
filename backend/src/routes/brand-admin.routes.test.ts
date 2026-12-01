@@ -281,6 +281,7 @@ describe('settings', () => {
     ['emailFromAddress', 'x@evil.example'], ['emailDomain', 'evil.example'], ['emailDomainVerifiedAt', '2026-01-01'],
     ['resendDomainId', 'x'], ['pendingDomain', 'evil.example'], ['configVersion', 99], ['id', B], ['seriesId', B],
     ['flyerArt', {}], ['faviconUrl', 'x'], ['logoLightUrl', 'x'],
+    ['sitePassword', 'a-long-password'], ['sitePassword', null],
   ];
   it.each(superOnly)('rejects super-admin-only key %s with a 400 and no write', async (key, value) => {
     const res = await patch({ tagline: 'ok', [key]: value });

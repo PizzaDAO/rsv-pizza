@@ -18,6 +18,8 @@ export interface BrandConfig {
   description: string | null;
   domain: string;
   url: string;
+  /** Hostnames that resolve to this brand: site_url plus site_aliases (already public). */
+  hosts: string[];
   logoUrl: string | null;
   logoLightUrl: string | null;
   faviconUrl: string | null;
@@ -53,6 +55,16 @@ function classOrNull(v: unknown): string | null {
   return s && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(s) ? s : null;
 }
 
+/** Lowercase hostnames of the https origins in `origins`, deduped, in order. */
+function hostsOf(origins: Array<string | null | undefined>): string[] {
+  const out: string[] = [];
+  for (const o of origins) {
+    const h = (str(o) || '').toLowerCase().replace(/^https?:\/\//, '').replace(/[/?#].*$/, '');
+    if (/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/.test(h) && !out.includes(h)) out.push(h);
+  }
+  return out;
+}
+
 export function toBrandConfig(row: SeriesBrandRow): BrandConfig {
   const tokens = normalizeThemeTokens(row.themeTokens);
   const url = (str(row.siteUrl) || '').replace(/\/+$/, '');
@@ -67,6 +79,7 @@ export function toBrandConfig(row: SeriesBrandRow): BrandConfig {
     description: str(row.metaDescription),
     domain,
     url,
+    hosts: hostsOf([row.siteUrl, ...(row.siteAliases ?? [])]),
     logoUrl: urlOrNull(row.logoUrl),
     logoLightUrl: urlOrNull(row.logoLightUrl),
     faviconUrl: urlOrNull(row.faviconUrl),
