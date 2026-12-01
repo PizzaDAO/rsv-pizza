@@ -259,7 +259,9 @@ router.patch('/:id', async (req: AuthRequest, res: Response, next: NextFunction)
       // A new sender must be re-verified with Resend; until then mail keeps using the default sender.
       data.emailDomainVerifiedAt = null;
     }
-    data.configVersion = { increment: 1 };
+    // A password-only PATCH changes no brand settings: no configVersion bump, no settings.update audit.
+    const gateOnly = b.sitePassword !== undefined && Object.keys(data).length === 0;
+    if (!gateOnly) data.configVersion = { increment: 1 };
 
     // Site gate password (write-only). Validated and hashed before the transaction (bcrypt is slow).
     let gateHash: string | null | undefined;
@@ -274,7 +276,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response, next: NextFunction)
     }
 
     const series = await prisma.$transaction(async (tx) => {
-      const updated = await tx.eventSeries.update({ where: { id: req.params.id }, data });
+      const updated = gateOnly ? before : await tx.eventSeries.update({ where: { id: req.params.id }, data });
       if (gateHash !== undefined) {
         const existing = await tx.seriesSiteGate.findUnique({ where: { seriesId: updated.id }, select: { passwordHash: true } });
         const wasGated = !!existing?.passwordHash;
@@ -296,6 +298,7 @@ router.patch('/:id', async (req: AuthRequest, res: Response, next: NextFunction)
           gateChanged = true;
         }
       }
+      if (gateOnly) return updated;
       const changes = diffSeries(before as any, updated as any);
       await writeSeriesAudit(tx, {
         seriesId: updated.id,

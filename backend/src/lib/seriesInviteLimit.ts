@@ -55,6 +55,17 @@ export async function reserveKeyBucket(bucket: string, key: string, limit: numbe
   return res.ids !== null;
 }
 
+/**
+ * Like reserveKeyBucket, but also returns ms until the bucket's oldest event ages out (null when
+ * allowed or unknown), so a 429 can carry a real Retry-After. Throws when the store is unavailable.
+ */
+export async function reserveKeyBucketTimed(
+  bucket: string, key: string, limit: number, windowMs: number,
+): Promise<{ ok: boolean; retryAfterMs: number | null }> {
+  const res = await getStore().reserve([{ bucket, key: hashRateKey(`${bucket}:key`, key), limit }], windowMs);
+  return { ok: res.ids !== null, retryAfterMs: res.ids !== null ? null : (res.retryAfterMs?.[0] ?? null) };
+}
+
 /** true = allowed (a slot is reserved), false = over budget. Throws when the store is unavailable. */
 export async function reserveInviteAccept(ip: string | undefined, userId: string): Promise<boolean> {
   const res = await getStore().reserve(

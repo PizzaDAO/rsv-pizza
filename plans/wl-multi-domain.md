@@ -899,3 +899,9 @@ Replace the "one Vercel + Supabase project per brand" playbook with these sectio
 4. env-diff differences: Claude shows them to Snax, Snax picks.
 5. Delete legacy brand projects 30 days after PR 18.
 6. Pausing custom-domain attach during moves is a note only.
+
+## 17b notes from 17a review
+- The middleware must trust the `v` returned by `/verify` when it mints the cookie (or refresh its cached gate state on a successful verify). Otherwise, right after a password change, the isolate's cached `v` (up to about 60 s stale) disagrees with the new cookie and the visitor is re-prompted.
+- The middleware must always send `x-gate-client-ip`. A missing header lands every visitor in one shared `unknown` rate-limit bucket (10 attempts per 15 min for everyone).
+- The per-series budget (300 per hour) counts successful logins as well as failures, so a busy site or a scripted check can exhaust it.
+- bcrypt ignores bytes past 72, so two passwords that share their first 72 bytes are equivalent. The 200-character cap is not a strength guarantee.

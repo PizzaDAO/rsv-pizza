@@ -105,6 +105,22 @@ describe('PATCH sitePassword', () => {
     expect((await patch({ sitePassword: 'x'.repeat(200) })).status).toBe(200);
   });
 
+  it('a password-only PATCH does not bump configVersion or write a settings.update audit row', async () => {
+    const res = await patch({ sitePassword: PASSWORD });
+    expect(res.status).toBe(200);
+    expect(m.prisma.eventSeries.update).not.toHaveBeenCalled();
+    const actions = m.prisma.seriesAudit.create.mock.calls.map((c: any) => c[0].data.action);
+    expect(actions).toEqual(['gate.update']);
+    expect(res.body.series.configVersion).toBe(1);
+  });
+
+  it('a password plus a settings change still bumps configVersion and audits both', async () => {
+    await patch({ sitePassword: PASSWORD, brandName: 'Other' });
+    expect(m.prisma.eventSeries.update.mock.calls[0][0].data.configVersion).toEqual({ increment: 1 });
+    const actions = m.prisma.seriesAudit.create.mock.calls.map((c: any) => c[0].data.action).sort();
+    expect(actions).toEqual(['gate.update', 'settings.update']);
+  });
+
   it('a PATCH without sitePassword never touches the gate', async () => {
     await patch({ brandName: 'Other' });
     expect(m.prisma.seriesSiteGate.upsert).not.toHaveBeenCalled();

@@ -11,7 +11,8 @@
  *
  * Modes (default is a read-only dry run):
  *   (none)    per brand prints ONE of: would set (no gate row) | already matches |
- *             would replace (differs) | no SITE_PASSWORD (skip) | no series (skip).
+ *             would replace (differs) | no SITE_PASSWORD (skip) | no series (skip) |
+ *             SITE_PASSWORD present but unreadable (an ERROR on --apply: nothing is written).
  *             Plus "preview differs from production" when the two targets hold different values.
  *             Never prints a password, a length, a hash or a prefix.
  *   --apply   one transaction per brand: upsert the bcrypt hash, bump the version, and write a
@@ -42,20 +43,26 @@ async function vget(fetchImpl, token, url) {
 }
 
 /**
- * The decrypted SITE_PASSWORD values of a project: { production?: string, preview?: string }.
- * LIST returns ciphertext for encrypted vars, so each id is fetched individually for its value.
+ * The decrypted SITE_PASSWORD values of a project: { production?: string, preview?: string,
+ * unreadable?: true }. LIST returns ciphertext for encrypted vars, so each id is fetched
+ * individually for its value. `unreadable` is set when a SITE_PASSWORD var exists but returned no
+ * value (e.g. a Vercel "sensitive" var) for production, or for any target when nothing is readable.
  */
 async function readSitePasswords(project, { fetchImpl, token, teamId }) {
   const q = `teamId=${encodeURIComponent(teamId)}`;
   const list = await vget(fetchImpl, token, `https://api.vercel.com/v10/projects/${encodeURIComponent(project)}/env?${q}`);
   const out = {};
+  const unreadableTargets = new Set();
   for (const e of (list.envs || []).filter((x) => x.key === 'SITE_PASSWORD')) {
     const targets = Array.isArray(e.target) ? e.target : [e.target];
     const wanted = ['production', 'preview'].filter((t) => targets.includes(t) && !(t in out));
     if (!wanted.length) continue;
     const one = await vget(fetchImpl, token, `https://api.vercel.com/v1/projects/${encodeURIComponent(project)}/env/${e.id}?${q}`);
     if (typeof one.value === 'string' && one.value) for (const t of wanted) out[t] = one.value;
+    else for (const t of wanted) unreadableTargets.add(t);
   }
+  if (unreadableTargets.has('production') && !out.production) out.unreadable = true;
+  else if (!out.production && !out.preview && unreadableTargets.size) out.unreadable = true;
   return out;
 }
 
@@ -70,6 +77,7 @@ async function planBrand(slug, ctx) {
   if (!rows.length) return { slug, status: 'no series (skip)' };
   const seriesId = rows[0].id;
   const vals = await readSitePasswords(projectFor(slug), ctx);
+  if (vals.unreadable) return { slug, status: 'SITE_PASSWORD present but unreadable', seriesId };
   const value = vals.production ?? vals.preview;
   if (!value) return { slug, status: 'no SITE_PASSWORD (skip)', seriesId };
   const previewDiffers = !!(vals.production && vals.preview && sha(vals.production) !== sha(vals.preview));
@@ -122,6 +130,10 @@ async function run({ db, fetchImpl, token, teamId, mode, log }) {
     return plans;
   }
   if (!hasTable) throw new Error('series_site_gates does not exist: apply the migration first');
+  const bad = plans.filter((p) => p.status === 'SITE_PASSWORD present but unreadable');
+  if (bad.length) {
+    throw new Error(`SITE_PASSWORD present but unreadable for: ${bad.map((p) => p.slug).join(', ')} (e.g. a Vercel "sensitive" var). Nothing written.`);
+  }
   for (const p of plans) {
     if (p.status === 'would set (no gate row)' || p.status === 'would replace (differs)') {
       await applyBrand(p, db);

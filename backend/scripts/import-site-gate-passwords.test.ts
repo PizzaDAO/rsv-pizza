@@ -106,6 +106,28 @@ describe('import-site-gate-passwords dry run', () => {
   });
 });
 
+describe('unreadable SITE_PASSWORD (e.g. Vercel sensitive var)', () => {
+  const sensitive = () => {
+    const p = projects();
+    p['rsvpizza-monad'] = [{ id: 'e4', target: ['production', 'preview'], value: '' }];
+    return p;
+  };
+
+  it('dry run reports a distinct status, not the skip', async () => {
+    const { db } = fakeDb();
+    const { out } = await run(db, 'dry', sensitive());
+    expect(out).toMatch(/monad: SITE_PASSWORD present but unreadable/);
+    expect(out).not.toMatch(/monad: no SITE_PASSWORD/);
+  });
+
+  it('--apply errors and writes nothing for any brand', async () => {
+    const { db, tx } = fakeDb();
+    await expect(run(db, 'apply', sensitive())).rejects.toThrow(/present but unreadable for: monad/);
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(tx.$executeRawUnsafe).not.toHaveBeenCalled();
+  });
+});
+
 describe('import-site-gate-passwords --apply', () => {
   it('upserts a bcrypt hash and an audit row per changed brand; skips matches and brands without a password', async () => {
     const same = await bcrypt.hash(PROD_PW, 4);

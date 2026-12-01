@@ -16,7 +16,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { prisma } from '../config/database.js';
 import { gateStateFor } from '../lib/siteBrand.js';
 import { verifySecret } from '../lib/secretHash.js';
-import { reserveKeyBucket } from '../lib/seriesInviteLimit.js';
+import { reserveKeyBucketTimed } from '../lib/seriesInviteLimit.js';
 import { normalizeIp } from '../lib/normalizeIp.js';
 
 const router = Router();
@@ -91,14 +91,17 @@ router.post('/verify', async (req: Request, res: Response) => {
     // Trusted only because the bearer matched above.
     const rawIp = typeof req.headers['x-gate-client-ip'] === 'string' ? (req.headers['x-gate-client-ip'] as string).trim() : undefined;
     const ip = normalizeIp(rawIp);
-    const okIp = await reserveKeyBucket(
+    const ipRes = await reserveKeyBucketTimed(
       SITE_GATE_IP_BUCKET, `${state.seriesId}:${ip}`, SITE_GATE_IP_LIMIT, SITE_GATE_IP_WINDOW_MS,
     );
-    const okSeries = okIp && await reserveKeyBucket(
-      SITE_GATE_SERIES_BUCKET, state.seriesId, SITE_GATE_SERIES_LIMIT, SITE_GATE_SERIES_WINDOW_MS,
-    );
-    if (!okIp || !okSeries) {
-      const retryAfter = Math.ceil((okIp ? SITE_GATE_SERIES_WINDOW_MS : SITE_GATE_IP_WINDOW_MS) / 1000);
+    const seriesRes = ipRes.ok
+      ? await reserveKeyBucketTimed(SITE_GATE_SERIES_BUCKET, state.seriesId, SITE_GATE_SERIES_LIMIT, SITE_GATE_SERIES_WINDOW_MS)
+      : null;
+    if (!ipRes.ok || !seriesRes?.ok) {
+      const refused = ipRes.ok ? seriesRes! : ipRes;
+      const fallbackMs = ipRes.ok ? SITE_GATE_SERIES_WINDOW_MS : SITE_GATE_IP_WINDOW_MS;
+      // Real time until a slot frees up; the full window only if the store didn't say.
+      const retryAfter = Math.max(1, Math.ceil((refused.retryAfterMs ?? fallbackMs) / 1000));
       res.setHeader('Retry-After', String(retryAfter));
       return res.status(429).json({ error: 'too many attempts', retryAfter });
     }

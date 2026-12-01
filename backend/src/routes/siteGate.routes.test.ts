@@ -11,7 +11,7 @@ const m = vi.hoisted(() => ({
 }));
 vi.mock('../config/database.js', () => ({ prisma: m.prisma }));
 vi.mock('../lib/siteBrand.js', () => ({ gateStateFor: m.gateStateFor }));
-vi.mock('../lib/seriesInviteLimit.js', () => ({ reserveKeyBucket: m.reserve }));
+vi.mock('../lib/seriesInviteLimit.js', () => ({ reserveKeyBucketTimed: m.reserve }));
 
 import router from './siteGate.routes.js';
 
@@ -29,7 +29,7 @@ beforeEach(async () => {
   process.env.SITE_GATE_KEY = KEY;
   HASH ??= await bcrypt.hash(PW, 4);
   m.gateStateFor.mockResolvedValue({ state: STATE, degraded: false });
-  m.reserve.mockResolvedValue(true);
+  m.reserve.mockResolvedValue({ ok: true, retryAfterMs: null });
   m.prisma.seriesSiteGate.findUnique.mockResolvedValue({ passwordHash: HASH, version: 4 });
 });
 afterEach(() => { delete process.env.SITE_GATE_KEY; });
@@ -70,9 +70,9 @@ describe('bearer auth', () => {
 
 describe('GET /state', () => {
   it('resolves by host (alias and pending hosts are gateStateFor\'s job) and by slug', async () => {
-    const byHost = await request(app).get('/api/site-gate/state?host=Doge.RSV.pizza').set(auth);
+    const byHost = await request(app).get('/api/site-gate/state?host=Doge.Example.org').set(auth);
     expect(byHost.body).toEqual({ known: true, seriesId: 's1', gated: true, v: 4 });
-    expect(m.gateStateFor).toHaveBeenLastCalledWith({ host: 'doge.rsv.pizza' });
+    expect(m.gateStateFor).toHaveBeenLastCalledWith({ host: 'doge.example.org' });
     await request(app).get('/api/site-gate/state?slug=doge').set(auth);
     expect(m.gateStateFor).toHaveBeenLastCalledWith({ slug: 'doge' });
   });
@@ -98,7 +98,7 @@ describe('POST /verify', () => {
 
   it('ok with the right password: returns the fresh version from the row', async () => {
     m.prisma.seriesSiteGate.findUnique.mockResolvedValue({ passwordHash: HASH, version: 5 });
-    const res = await verify({ host: 'doge.rsv.pizza', password: PW });
+    const res = await verify({ host: 'doge.example.org', password: PW });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ ok: true, seriesId: 's1', v: 5 });
   });
@@ -128,16 +128,16 @@ describe('POST /verify', () => {
     expect(m.reserve).toHaveBeenNthCalledWith(2, 'site_gate_series', 's1', 300, 60 * 60 * 1000);
 
     m.prisma.seriesSiteGate.findUnique.mockClear();
-    m.reserve.mockResolvedValueOnce(false);
+    m.reserve.mockResolvedValueOnce({ ok: false, retryAfterMs: 61_500 });
     const ipLimited = await verify({ slug: 'doge', password: PW });
     expect(ipLimited.status).toBe(429);
-    expect(ipLimited.body.retryAfter).toBe(900);
+    expect(ipLimited.body.retryAfter).toBe(62); // real remaining time, rounded up
     expect(m.prisma.seriesSiteGate.findUnique).not.toHaveBeenCalled(); // password not checked when limited
 
-    m.reserve.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    m.reserve.mockResolvedValueOnce({ ok: true, retryAfterMs: null }).mockResolvedValueOnce({ ok: false, retryAfterMs: null });
     const seriesLimited = await verify({ slug: 'doge', password: PW });
     expect(seriesLimited.status).toBe(429);
-    expect(seriesLimited.body.retryAfter).toBe(3600);
+    expect(seriesLimited.body.retryAfter).toBe(3600); // store gave no time: full window
   });
 
   it('fails closed (503) when the rate-limit store is down', async () => {
