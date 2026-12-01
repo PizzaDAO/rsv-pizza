@@ -99,7 +99,10 @@ export function pickBundledBrand(
     let slug = '';
     for (const part of (cookieHeader || '').split(';')) {
       const idx = part.indexOf('=');
-      if (idx !== -1 && part.slice(0, idx).trim() === BRAND_COOKIE) slug = part.slice(idx + 1).trim();
+      if (idx !== -1 && part.slice(0, idx).trim() === BRAND_COOKIE) {
+        slug = part.slice(idx + 1).trim(); // first one wins, like the middleware and api copies
+        break;
+      }
     }
     if (!BRAND_SLUG_RE.test(slug)) return undefined;
     return list.find((c) => c.slug === slug) as RuntimeBrand | undefined;

@@ -1,7 +1,8 @@
 // @vitest-environment node
 // Pure-helper tests for scripts/wl-brands-project.mjs (wl-multi-domain PR 17b). Lives under frontend/
 // so the frontend vitest run (CI) covers it; the script itself is at <repo>/scripts.
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import middleware, { resetMultiCaches } from '../middleware';
 // @ts-expect-error plain .mjs without types
 import * as ops from '../../scripts/wl-brands-project.mjs';
 
@@ -109,8 +110,48 @@ describe('cli + keys', () => {
   });
 });
 
-describe('dry run never mutates', () => {
-  it('move without --apply makes no POST/PATCH', async () => {
+
+describe('move preflight against the REAL middleware', () => {
+  const KEY = 'k'.repeat(40);
+  const realFetch = globalThis.fetch;
+  beforeEach(() => {
+    vi.stubEnv('VITE_BRAND_MULTI', '1');
+    vi.stubEnv('VITE_BRAND_RUNTIME', '1');
+    vi.stubEnv('SITE_GATE_KEY', KEY);
+    vi.stubEnv('VITE_API_URL', 'https://api.example.org');
+    resetMultiCaches();
+    // Every rsv.pizza / vercel.app request goes through the real middleware; the backend is faked.
+    globalThis.fetch = vi.fn(async (input: any, init?: any) => {
+      const u = new URL(String(input));
+      if (u.origin === 'https://api.example.org') {
+        if (u.pathname === '/api/site-gate/state') return new Response(JSON.stringify({ known: true, seriesId: 's-team1', gated: true, v: 1 }), { status: 200 });
+        return new Response('{}', { status: 404 });
+      }
+      const res = await middleware(new Request(u.toString(), { headers: init?.headers }));
+      if (res.headers.get('x-middleware-next') === '1') {
+        // pass-through: stand in for the static function that serves the asset
+        return new Response(u.pathname === '/brand-config.js' ? 'window.__BRAND__={"slug":"team1"};' : '<html></html>', { status: 200 });
+      }
+      return res;
+    }) as any;
+  });
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    vi.unstubAllEnvs();
+    process.exitCode = 0;
+  });
+
+  it('brand-config.js is readable on a GATED host (an open asset); the HTML page is the 401 gate', async () => {
+    const js = await ops.fetchBrandConfigJs(ops.SHARED_ALIAS, 'team1');
+    expect(js.status).toBe(200);
+    expect(js.text).toContain('"slug":"team1"');
+    const legacy = await ops.fetchBrandConfigJs('team1.rsv.pizza', null);
+    expect(legacy.status).toBe(200);
+    const page = await fetch(`https://${ops.SHARED_ALIAS}/`, { headers: { Accept: 'text/html', Cookie: 'wl_brand=team1' } });
+    expect(page.status).toBe(401);
+  });
+
+  it('move without --apply makes no POST/PATCH and preflight 3 and 4 pass for a gated brand', async () => {
     const post = vi.fn();
     const patch = vi.fn();
     const v = {
@@ -122,22 +163,29 @@ describe('dry run never mutates', () => {
       patch,
     };
     const lines: string[] = [];
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = vi.fn(async (u: any) => {
-      const url = String(u);
-      if (url.includes('brand-config.js')) return new Response('window.__BRAND__={"slug":"team1"}', { status: 200 });
-      return new Response('', { status: 401 });
-    }) as any;
-    try {
-      await ops.cmdMove(v, 'team1', { apply: false, screens: '/nonexistent' }, (l: string) => lines.push(l), {
-        dbBrand: async () => ({ siteUrl: 'https://team1.rsv.pizza', siteAliases: [] }),
-      });
-    } finally {
-      globalThis.fetch = realFetch;
-      process.exitCode = 0;
-    }
+    await ops.cmdMove(v, 'team1', { apply: false, screens: '/nonexistent' }, (l: string) => lines.push(l), {
+      dbBrand: async () => ({ siteUrl: 'https://team1.rsv.pizza', siteAliases: [] }),
+    });
+    const text = lines.join('\n');
     expect(post).not.toHaveBeenCalled();
     expect(patch).not.toHaveBeenCalled();
-    expect(lines.join('\n')).toMatch(/ABORT|DRY RUN/);
+    expect(text).toMatch(/preflight 3 .*-> ok/);
+    expect(text).toMatch(/preflight 4 gate parity: legacy 401, shared 401 -> ok/);
+  });
+});
+
+describe('moveBack', () => {
+  it('tries every host, verifies each, and reports the ones that did not move', async () => {
+    const calls: string[] = [];
+    const v = {
+      post: async (p: string) => {
+        calls.push(p);
+        if (p.includes('b.example.org')) throw new Error('boom');
+      },
+      domains: async () => ['a.example.org'], // c is not listed after its move-back
+    };
+    const stuck = await ops.moveBack(v, ['a.example.org', 'b.example.org', 'c.example.org'], 'from', 'to', 'id', () => {});
+    expect(calls).toHaveLength(3);
+    expect(stuck).toEqual(['b.example.org', 'c.example.org']);
   });
 });

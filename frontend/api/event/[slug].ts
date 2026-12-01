@@ -90,6 +90,7 @@ async function getMultiBrandCtx(req: VercelRequest): Promise<BrandCtx | null> {
   let hit = multiCache.get(key);
   if (!hit || Date.now() - hit.at >= 60_000) {
     let cfg: RuntimeBrandConfig | null = hit?.cfg ?? null;
+    let failed = false;
     try {
       const qs = eff.kind === 'slug' ? `slug=${encodeURIComponent(eff.slug)}` : `host=${encodeURIComponent(eff.host)}`;
       const r = await fetch(`${API_URL}/api/brand-config?${qs}`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(2500) });
@@ -97,10 +98,13 @@ async function getMultiBrandCtx(req: VercelRequest): Promise<BrandCtx | null> {
       else if (r.ok) {
         const body = (await r.json()) as RuntimeBrandConfig;
         if (body && typeof body.slug === 'string' && typeof body.seriesId === 'string') cfg = body;
-      }
+        else failed = true;
+      } else failed = true;
     } catch {
-      /* keep the last good copy */
+      failed = true; // keep the last good copy
     }
+    // Never cache a miss caused by a backend error: only a real 404 or a good config is cached.
+    if (failed && !cfg) return null;
     hit = { at: Date.now(), cfg };
     if (multiCache.size >= 200) multiCache.clear();
     multiCache.set(key, hit);
@@ -213,7 +217,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.redirect(302, `/${slug}`);
   }
 
-  // Multi mode: no resolvable brand means no page (never the default RSV.Pizza tags).
+  // Multi mode: no resolvable brand means no page (never the default tags).
   let ctx: BrandCtx = { siteUrl: SITE_URL, name: BRAND_NAME, tagline: BRAND_TAGLINE, env: process.env, series: null };
   if (brandMultiOn()) {
     const multi = await getMultiBrandCtx(req);

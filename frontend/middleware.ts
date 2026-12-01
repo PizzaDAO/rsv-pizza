@@ -627,7 +627,7 @@ async function eventOgResponse(request: Request, url: URL, opts: EventOgOpts): P
 
 // ---- Multi-brand mode (VITE_BRAND_MULTI=1, wl-multi-domain PR 17b) ----
 // Only the shared brands project sets VITE_BRAND_MULTI. Everything below is reached solely through
-// `middleware()` when that flag is on; rsv.pizza and the legacy per-brand projects never enter it.
+// `middleware()` when that flag is on; the default site and the legacy per-brand projects never enter it.
 // Inlined on purpose (unbundled Node ESM): effectiveBrand is duplicated in api/_brandConfig.ts and
 // src/config/brandRuntime.ts, and a parity test pins the copies together.
 
@@ -761,10 +761,10 @@ function cacheGateState(key: string, state: GateState, at = Date.now()): void {
  * good value (retry in 10 s). Throws when there is nothing to serve (cold isolate + backend down,
  * or SITE_GATE_KEY unset/short): callers fail CLOSED.
  */
-export async function getGateState(brand: NonNullable<EffectiveBrand>, apiUrl: string, gateKey: string): Promise<GateState> {
+export async function getGateState(brand: NonNullable<EffectiveBrand>, apiUrl: string, gateKey: string, force = false): Promise<GateState> {
   const key = brandKeyString(brand);
   const hit = gateStateCache.get(key);
-  if (hit && Date.now() - hit.at < GATE_STATE_TTL_MS) return hit.state;
+  if (!force && hit && Date.now() - hit.at < GATE_STATE_TTL_MS) return hit.state;
   try {
     if (gateKey.length < 32) throw new Error('SITE_GATE_KEY not configured');
     const r = await fetch(`${apiUrl}/api/site-gate/state?${brandQuery(brand)}`, {
@@ -959,6 +959,17 @@ async function multiMiddleware(request: Request): Promise<Response> {
       const presented = readCookie(cookieHeader, GATE_COOKIE) || '';
       const m = /^v2\.(\d{1,9})\.([0-9a-f]{64})$/.exec(presented);
       let ok = false;
+      // A cookie minted by another isolate after a password change carries a newer v than this
+      // isolate's cached one: re-fetch the state once instead of re-prompting for up to 60 s.
+      if (m && Number(m[1]) > (state.v as number)) {
+        try {
+          state = await getGateState(brand, apiUrl, gateKey, true);
+        } catch {
+          /* keep the cached state; the cookie then fails closed below */
+        }
+        if (!state.known) return unknownSitePage(vercelHost);
+        if (!state.gated) return pass();
+      }
       if (m && Number(m[1]) === state.v) {
         const expected = await gateCookieValue(gateKey, host, state.seriesId as string, state.v as number);
         ok = timingSafeEqual(presented, expected);
@@ -1004,7 +1015,7 @@ async function multiMiddleware(request: Request): Promise<Response> {
       if (ev) return ev;
     }
     // Home, app pages (/events, /series/x, /create...) and events that aren't this brand's:
-    // the brand's home meta, never the shared build's static RSV.Pizza tags.
+    // the brand's home meta, never the shared build's static default tags.
     const original = await fetch(request.url, { headers: { ...innerHeaders, 'User-Agent': 'RSVPizza-OG-Rewriter', Accept: 'text/html' } });
     if (!original.ok) return pass();
     const html = rewriteMeta(await original.text(), homeMeta(cfg));
@@ -1020,7 +1031,7 @@ async function multiMiddleware(request: Request): Promise<Response> {
 
 export default async function middleware(request: Request) {
   // The shared brands project (VITE_BRAND_MULTI=1) has its own host-keyed path. Every other deploy
-  // (rsv.pizza and the legacy per-brand projects) takes the code below, unchanged.
+  // (the default site and the legacy per-brand projects) takes the code below, unchanged.
   if (brandMultiOn()) return multiMiddleware(request);
 
   const url = new URL(request.url);

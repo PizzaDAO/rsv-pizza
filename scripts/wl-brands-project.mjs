@@ -147,6 +147,7 @@ export function parseCli(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--apply' || a === '--rollback') flags[a.slice(2)] = true;
+    else if (a === '--rotate-key') flags.rotateKey = true;
     else if (a === '--screens') flags.screens = argv[++i];
     else if (a.startsWith('--')) throw new Error(`unknown flag ${a}`);
     else pos.push(a);
@@ -252,7 +253,7 @@ async function findBackendProject(v, donor) {
   return hit ? hit.name : null;
 }
 
-export async function cmdSetup(v, { apply }, log = console.log) {
+export async function cmdSetup(v, { apply, rotateKey }, log = console.log) {
   const donor = await v.project(DONOR_PROJECT);
   if (!donor) throw new Error(`donor project ${DONOR_PROJECT} not found`);
   const existing = await v.project(SHARED_PROJECT);
@@ -297,13 +298,30 @@ export async function cmdSetup(v, { apply }, log = console.log) {
     entries.push({ key: e.key, value, type: 'encrypted', target: targets });
   }
   for (const key of ['VITE_BRAND_RUNTIME', 'VITE_BRAND_MULTI']) entries.push({ key, value: '1', type: 'plain', target: TARGETS });
-  const gateKey = newGateKey();
+  // Reuse the key already on the shared project (re-running setup must not break the backend
+  // pairing); only --rotate-key makes a new one.
+  let gateKey = null;
+  if (existing && !flags.rotateKey) {
+    const cur = (await v.envList(SHARED_PROJECT)).find((e) => e.key === 'SITE_GATE_KEY');
+    if (cur) { try { gateKey = await v.envValue(SHARED_PROJECT, cur.id); } catch { gateKey = null; } }
+    if (gateKey && gateKey.length < 32) gateKey = null;
+  }
+  log(gateKey ? 'SITE_GATE_KEY: reusing the key already on the shared project' : 'SITE_GATE_KEY: generating a new key');
+  gateKey = gateKey || newGateKey();
   const keyEntry = { key: 'SITE_GATE_KEY', value: gateKey, type: 'encrypted' };
-  entries.push({ ...keyEntry, target: TARGETS });
-  await v.post(`/v10/projects/${pid}/env?upsert=true`, entries);
-  log(`wrote ${entries.length} env vars to ${SHARED_PROJECT} (values not shown)`);
+  // Backend first: if the second write fails, the shared project still has the old (or no) key and
+  // the gate fails closed instead of the backend rejecting a key the frontend already uses.
   await v.post(`/v10/projects/${encodeURIComponent(backend)}/env?upsert=true`, [{ ...keyEntry, target: ['production'] }]);
   log(`wrote SITE_GATE_KEY to ${backend} (production). Redeploy the backend (or merge to master) to pick it up.`);
+  try {
+    entries.push({ ...keyEntry, target: TARGETS });
+    await v.post(`/v10/projects/${pid}/env?upsert=true`, entries);
+  } catch (e) {
+    log(`\nERROR: SITE_GATE_KEY was written to ${backend} but writing the env to ${SHARED_PROJECT} failed (${e.message}). The two keys may be OUT OF SYNC: re-run \`setup --apply\` (it reuses the key on the shared project, or pass --rotate-key to start over).`);
+    process.exitCode = 1;
+    return;
+  }
+  log(`wrote ${entries.length} env vars to ${SHARED_PROJECT} (values not shown)`);
 }
 
 export async function cmdStatus(v, log = console.log) {
@@ -346,6 +364,12 @@ async function dbBrand(slug) {
 
 const statePath = (kind, slug) => path.join(here, `.wl-${kind}-${slug}.json`);
 
+/** GET /brand-config.js. Not an HTML request: a gated host answers HTML with the 401 form but serves this open asset. */
+export async function fetchBrandConfigJs(host, slug, fetchImpl = fetch) {
+  const r = await fetchImpl(`https://${host}/brand-config.js`, { headers: { Accept: '*/*', ...(slug ? { Cookie: `wl_brand=${slug}` } : {}) }, redirect: 'manual' });
+  return { status: r.status, text: r.status === 200 ? await r.text().catch(() => '') : '' };
+}
+
 async function httpStatus(url, headers = {}) {
   const r = await fetch(url, { headers: { Accept: 'text/html', ...headers }, redirect: 'manual' });
   return { status: r.status, multi: r.headers.get('x-wl-multi') === '1', text: r.status === 200 ? await r.text().catch(() => '') : '' };
@@ -377,7 +401,7 @@ export async function cmdMove(v, slug, flags, log = console.log, deps = {}) {
     log(`preflight 2 deploy sha: legacy ${ld?.sha?.slice(0, 7) || 'none'}, shared ${sd?.sha?.slice(0, 7) || 'none'} -> ${same ? 'ok' : 'FAIL'}`);
     if (!same) failures.push('shared and legacy production deployments are not READY on the same commit');
     // 3. Brand config on the shared prod alias.
-    const cfg = await httpStatus(`https://${SHARED_ALIAS}/brand-config.js`, { Cookie: `wl_brand=${slug}` });
+    const cfg = await fetchBrandConfigJs(SHARED_ALIAS, slug);
     const cfgOk = cfg.status === 200 && cfg.text.includes(`"slug":"${slug}"`);
     log(`preflight 3 shared brand-config.js for ${slug} -> ${cfgOk ? 'ok' : `FAIL (HTTP ${cfg.status})`}`);
     if (!cfgOk) failures.push('the shared project does not serve this brand config');
@@ -417,9 +441,19 @@ export async function cmdMove(v, slug, flags, log = console.log, deps = {}) {
   // ---- apply ----
   const before = flags.rollback ? null : await httpStatus(`https://${hosts[0]}/`);
   if (before) writeFileSync(statePath('move', slug), JSON.stringify({ hosts, gateStatus: before.status, at: new Date().toISOString() }));
-  for (const h of hosts) {
-    await v.post(`/v1/projects/${encodeURIComponent(fromProject)}/domains/${encodeURIComponent(h)}/move`, { projectId: toId });
-    log(`moved ${h}`);
+  const moved = [];
+  try {
+    for (const h of hosts) {
+      await v.post(`/v1/projects/${encodeURIComponent(fromProject)}/domains/${encodeURIComponent(h)}/move`, { projectId: toId });
+      moved.push(h);
+      log(`moved ${h}`);
+    }
+  } catch (e) {
+    log(`\nMove of a host failed (${e.message}); putting back the ${moved.length} already moved.`);
+    const stuck = await moveBack(v, moved, toProject, fromProject, flags.rollback ? shared?.id : legacyP.id, log);
+    if (stuck.length) log(`ATTENTION: could not move back: ${stuck.join(', ')}. Fix by hand.`);
+    process.exitCode = 1;
+    return;
   }
   const recorded = existsSync(statePath('move', slug)) ? JSON.parse(readFileSync(statePath('move', slug), 'utf8')) : null;
   const expectGate = flags.rollback ? recorded?.gateStatus : before.status;
@@ -435,11 +469,26 @@ export async function cmdMove(v, slug, flags, log = console.log, deps = {}) {
     return;
   }
   log('\nPost-checks FAILED: rolling back automatically.');
-  for (const h of hosts) {
-    await v.post(`/v1/projects/${encodeURIComponent(SHARED_PROJECT)}/domains/${encodeURIComponent(h)}/move`, { projectId: legacyP.id });
-    log(`moved ${h} back to ${legacy}`);
-  }
+  const stuck = await moveBack(v, hosts, SHARED_PROJECT, legacy, legacyP.id, log);
+  if (stuck.length) log(`ATTENTION: could not move back: ${stuck.join(', ')}. They may still be on ${SHARED_PROJECT}; fix by hand.`);
   process.exitCode = 1;
+}
+
+/** Move every host back (tries ALL of them), verifies each landed on `toName`, returns the hosts that did not. */
+export async function moveBack(v, hosts, fromName, toName, toId, log = console.log) {
+  const stuck = [];
+  for (const h of hosts) {
+    try {
+      await v.post(`/v1/projects/${encodeURIComponent(fromName)}/domains/${encodeURIComponent(h)}/move`, { projectId: toId });
+      const now = await v.domains(toName);
+      if (now.includes(h)) log(`moved ${h} back to ${toName}`);
+      else { stuck.push(h); log(`${h}: move-back sent but it is not listed on ${toName}`); }
+    } catch (e) {
+      stuck.push(h);
+      log(`${h}: move-back failed (${e.message})`);
+    }
+  }
+  return stuck;
 }
 
 async function pollPostChecks(v, { slug, hosts, toProject, expectMulti, expectGate, log }) {
@@ -457,7 +506,7 @@ async function pollPostChecks(v, { slug, hosts, toProject, expectMulti, expectGa
         if (page.multi !== expectMulti) last.push(`${h}: x-wl-multi ${page.multi ? 'present' : 'absent'}`);
         if (expectGate != null && page.status !== expectGate) last.push(`${h}: gate status ${page.status}, expected ${expectGate}`);
         if (expectMulti) {
-          const js = await httpStatus(`https://${h}/brand-config.js`);
+          const js = await fetchBrandConfigJs(h, null);
           if (!js.text.includes(`"slug":"${slug}"`)) last.push(`${h}: brand-config.js slug mismatch`);
           const bypass = process.env.SITE_GATE_BYPASS;
           if (bypass) {
@@ -517,7 +566,7 @@ async function main() {
   }
   const v = createVercel({ token: loadToken(), teamId: process.env.VERCEL_TEAM_ID || DEFAULT_TEAM });
   if (cmd === 'env-diff') await envDiff(v);
-  else if (cmd === 'setup') await cmdSetup(v, { apply: !!flags.apply });
+  else if (cmd === 'setup') await cmdSetup(v, { apply: !!flags.apply, rotateKey: !!flags.rotateKey });
   else if (cmd === 'status') await cmdStatus(v);
   else if (cmd === 'move') await cmdMove(v, slug, flags);
   else await cmdFreeze(v, slug, { apply: !!flags.apply, unfreeze: cmd === 'unfreeze' });

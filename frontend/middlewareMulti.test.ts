@@ -242,6 +242,23 @@ describe('multi mode: per-host gate', () => {
     expect(mock.stateCalls.length).toBe(stateCallsBefore); // served from the refreshed cache
   });
 
+  it('a cookie with a NEWER v than the cached state triggers one re-fetch instead of a re-prompt', async () => {
+    await middleware(new Request('https://doge.rsv.pizza/', { headers: html })); // caches v=3
+    SERIES['host:doge.rsv.pizza'] = { seriesId: 's-doge', gated: true, v: 4 }; // password changed; another isolate minted v4
+    const cookie = await gateCookieValue(KEY, 'doge.rsv.pizza', 's-doge', 4);
+    const before = mock.stateCalls.length;
+    const res = await middleware(new Request('https://doge.rsv.pizza/x', { headers: { ...html, cookie: `site_gate=${cookie}` } }));
+    SERIES['host:doge.rsv.pizza'] = { seriesId: 's-doge', gated: true, v: 3 };
+    expect(isNext(res)).toBe(true);
+    expect(mock.stateCalls.length).toBe(before + 1);
+  });
+
+  it('a forged newer-v cookie still fails (re-fetch happens, hmac does not match)', async () => {
+    await middleware(new Request('https://doge.rsv.pizza/', { headers: html }));
+    const res = await middleware(new Request('https://doge.rsv.pizza/x', { headers: { ...html, cookie: `site_gate=v2.9.${'a'.repeat(64)}` } }));
+    expect(res.status).toBe(401);
+  });
+
   it('wrong password: 401 form, no cookie', async () => {
     const res = await post('doge.rsv.pizza', 'nope');
     expect(res.status).toBe(401);
@@ -375,6 +392,7 @@ describe('effectiveBrand parity (middleware / api / bundled app)', () => {
     ['x-pizza-dao.vercel.app', 'wl_brand='],
     ['vercel.app.evil.example.org', 'wl_brand=team1'],
     ['evilvercel.app', 'wl_brand=team1'],
+    ['x-pizza-dao.vercel.app', 'wl_brand=team1; wl_brand=doge'],
     ['', null],
   ];
   const configs = [
