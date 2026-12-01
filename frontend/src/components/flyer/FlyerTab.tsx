@@ -1,20 +1,51 @@
+import { Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { FlyerGenerator } from './FlyerGenerator';
 import { usePizza } from '../../contexts/PizzaContext';
 import { BrandFlyerNotice } from '../generative/BrandFlyerNotice';
+import { PosterGenerator } from '../generative/PosterGenerator';
+import { RollupGenerator } from '../generative/RollupGenerator';
+import { useSeriesFlyerTemplateState } from '../generative/useSeriesFlyerTemplate';
 import { IS_SERIES_SCOPED } from '../../config/brandScope';
+
+/** Poster + roll-up generators for a brand party (bespoke or standard template). */
+function BrandFlyerGenerators() {
+  return (
+    <div className="space-y-8">
+      <section>
+        <h3 className="text-lg font-semibold text-theme-text mb-3">Event Poster</h3>
+        <PosterGenerator />
+      </section>
+      <section>
+        <h3 className="text-lg font-semibold text-theme-text mb-3">Roll-Up Banner</h3>
+        <RollupGenerator />
+      </section>
+    </div>
+  );
+}
 
 export function FlyerTab({ sponsorLogoOnly }: { sponsorLogoOnly?: boolean } = {}) {
   const { t } = useTranslation('host');
   const { party } = usePizza();
+  // Hooks stay above every early return (rules-of-hooks gate).
+  const { template, ready } = useSeriesFlyerTemplateState(party?.eventSeriesId);
 
   if (!party) return null;
 
-  // White-label builds: FlyerGenerator renders GPP art only, so never show it here.
-  if (IS_SERIES_SCOPED) return <BrandFlyerNotice />;
+  const spinner = <div className="flex justify-center p-8"><Loader2 className="w-6 h-6 animate-spin text-theme-text-muted" /></div>;
 
-  // Only show for GPP events
+  // White-label builds: FlyerGenerator renders GPP art only, so never show it here. Brand parties
+  // get the series template (hand-coded, or the standard one); no template means "coming soon".
+  if (IS_SERIES_SCOPED) {
+    if (!ready) return spinner;
+    return template ? <BrandFlyerGenerators /> : <BrandFlyerNotice />;
+  }
+
   if (party.eventType !== 'gpp') {
+    // A brand party opened on the main site still gets its brand template.
+    if (!ready) return spinner;
+    if (template) return <BrandFlyerGenerators />;
+    // Only show for GPP events
     return (
       <div className="card p-8 text-center">
         <p className="text-theme-text-secondary">{t('flyer.gppOnly')}</p>

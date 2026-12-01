@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { FLYER_TEMPLATES, resolveFlyerTemplate } from './flyerTemplates';
+import { FLYER_TEMPLATES, resolveFlyerTemplate, flyerTemplateMode } from './flyerTemplates';
 
 /**
  * Guard: the hand-coded (bespoke) flyer configs must never change as a side effect of the
@@ -14,7 +14,8 @@ describe('bespoke flyer templates are unchanged', () => {
   });
 
   it.each(BESPOKE)('%s config snapshot', (k) => {
-    const norm = (c: any) => ({ ...c, storageKey: c.storageKey('p1') });
+    // The Supabase project host is masked so this file carries no hardcoded project id.
+    const norm = (c: any) => JSON.parse(JSON.stringify({ ...c, storageKey: c.storageKey('p1') }).replace(/https:\/\/[a-z0-9]+\.supabase\.co/g, 'https://SUPABASE'));
     expect({ poster: norm(FLYER_TEMPLATES[k].poster), rollup: norm(FLYER_TEMPLATES[k].rollup) }).toMatchSnapshot();
   });
 
@@ -22,9 +23,38 @@ describe('bespoke flyer templates are unchanged', () => {
     expect(resolveFlyerTemplate(k)).toBe(FLYER_TEMPLATES[k]);
   });
 
-  it('unknown or empty keys resolve to null (rsv.pizza / GPP path)', () => {
+  it('unknown or empty keys resolve to null (main-site GPP path)', () => {
     expect(resolveFlyerTemplate(null)).toBeNull();
     expect(resolveFlyerTemplate(undefined)).toBeNull();
     expect(resolveFlyerTemplate('nope')).toBeNull();
+  });
+
+  it('bespoke keys ignore the series argument (identity unchanged)', () => {
+    const series = { id: 'a', siteUrl: 'https://x.example' };
+    for (const k of BESPOKE) expect(resolveFlyerTemplate(k, series)).toBe(FLYER_TEMPLATES[k]);
+  });
+
+  it("'standard' is a reserved key, never in the registry", () => {
+    expect('standard' in FLYER_TEMPLATES).toBe(false);
+  });
+
+  it('GPP series (no siteUrl) and series-less parties still resolve to null', () => {
+    expect(resolveFlyerTemplate(null, { id: 'g', siteUrl: null })).toBeNull();
+    expect(resolveFlyerTemplate(null, null)).toBeNull();
+    expect(resolveFlyerTemplate('standard')).toBeNull(); // needs a series to build from
+  });
+
+  it('a branded series without a key, or with "standard", gets the standard template', () => {
+    const brand = { id: 'b', siteUrl: 'https://x.example' };
+    expect(resolveFlyerTemplate(null, brand)!.poster.id).toBe('poster-standard');
+    expect(resolveFlyerTemplate('standard', brand)!.rollup.id).toBe('rollup-standard');
+    expect(resolveFlyerTemplate('unregistered', brand)!.poster.id).toBe('poster-standard');
+  });
+
+  it('flyerTemplateMode', () => {
+    expect(flyerTemplateMode('doge', 'https://x')).toBe('bespoke');
+    expect(flyerTemplateMode(null, 'https://x')).toBe('standard');
+    expect(flyerTemplateMode('standard', null)).toBe('standard');
+    expect(flyerTemplateMode(null, null)).toBe('none');
   });
 });

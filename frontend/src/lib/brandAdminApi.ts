@@ -48,6 +48,8 @@ export type BrandAssets = Record<BrandAssetSlot, string | null>;
 export interface BrandSettingsResponse {
   settings: BrandSettings;
   assets: BrandAssets;
+  /** Read-only: the series' hand-coded flyer template key, if any (not editable here). */
+  flyerTemplateKey?: string | null;
 }
 
 export interface BrandSettingsSaveResult {
