@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Helmet } from 'react-helmet-async';
-import { Loader2, Shield, Plus, Trash2, Tag, Type, Image, Palette, Wallet, Globe, FileText, Calendar, Clock, Mail } from 'lucide-react';
+import { Loader2, Shield, Plus, Trash2, Tag, Type, Image, Palette, Wallet, Globe, FileText, Calendar, Clock, Mail, Lock } from 'lucide-react';
 import { Header } from '../components/Header';
 import { Footer } from '../components/Footer';
 import { IconInput } from '../components/IconInput';
@@ -134,6 +134,7 @@ export function AdminSeriesPage() {
   const [form, setForm] = useState<FormState>(BLANK_FORM);
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState('');
+  const [sitePassword, setSitePassword] = useState('');
 
   const [checklist, setChecklist] = useState<SeriesChecklistDefault[]>([]);
   const [newItemName, setNewItemName] = useState('');
@@ -166,6 +167,7 @@ export function AdminSeriesPage() {
 
   const selectSeries = useCallback(async (s: EventSeries | null) => {
     setSaveMsg('');
+    setSitePassword('');
     if (!s) {
       setSelectedId(null);
       setForm(BLANK_FORM);
@@ -197,9 +199,18 @@ export function AdminSeriesPage() {
     setSaveMsg('');
     try {
       const input = formToInput(form);
+      if (selectedId && sitePassword) {
+        if (sitePassword.length < 8 || sitePassword.length > 200) {
+          setSaveMsg('Site password must be 8-200 characters.');
+          setSaving(false);
+          return;
+        }
+        input.sitePassword = sitePassword;
+      }
       if (selectedId) {
         const { series: updated } = await updateEventSeries(selectedId, input);
         setSaveMsg(`Saved “${updated.name}”.`);
+        setSitePassword('');
       } else {
         const { series: created } = await createEventSeries(input);
         setSaveMsg(`Created “${created.name}”.`);
@@ -208,6 +219,22 @@ export function AdminSeriesPage() {
       await refreshSeries();
     } catch (e: any) {
       setSaveMsg(e?.message || 'Save failed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRemovePassword = async () => {
+    if (!selectedId) return;
+    setSaving(true);
+    setSaveMsg('');
+    try {
+      await updateEventSeries(selectedId, { sitePassword: null });
+      setSitePassword('');
+      setSaveMsg('Site password removed.');
+      await refreshSeries();
+    } catch (e: any) {
+      setSaveMsg(e?.message || 'Failed to remove password');
     } finally {
       setSaving(false);
     }
@@ -381,6 +408,27 @@ export function AdminSeriesPage() {
                   ? `Sending as ${selectedSeries.emailFromAddress} (domain verified ${new Date(selectedSeries.emailDomainVerifiedAt).toLocaleDateString()})`
                   : 'Sending as the default sender (sender domain not verified). Changing the from address or domain resets verification.'}
               </p>
+            )}
+
+            {/* Site gate password: write-only (the backend never returns it). */}
+            {selectedId && (
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex-1 min-w-[16rem]">
+                    <IconInput icon={Lock} type="password" autoComplete="new-password" placeholder="New site password (min 8)" value={sitePassword}
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSitePassword(e.target.value)} />
+                  </div>
+                  {selectedSeries?.sitePasswordSet && (
+                    <button type="button" onClick={handleRemovePassword} disabled={saving}
+                      className="px-3 py-2 rounded-lg border border-theme-stroke text-sm text-theme-text-secondary hover:text-theme-text disabled:opacity-50">
+                      Remove password
+                    </button>
+                  )}
+                </div>
+                <p className="text-xs text-white/40">
+                  {selectedSeries?.sitePasswordSet ? 'Gate is on' : 'Gate is off'}. Changes reach the site within about 2 minutes. Everyone must re-enter the password.
+                </p>
+              </div>
             )}
 
             <IconInput icon={FileText} multiline rows={5} placeholder="Description (shown on the series landing / event pages)"

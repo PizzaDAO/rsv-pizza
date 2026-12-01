@@ -38,6 +38,9 @@ interface SeriesSite {
   emailReplyTo: string | null;
   emailDomain: string | null;
   emailDomainVerifiedAt: Date | null;
+  /** Site gate state (wl-multi-domain). The bcrypt hash is reduced to a boolean in load() and never kept. */
+  gated: boolean;
+  gateVersion: number;
   /** Public brand-config columns (served by /api/brand-config; see lib/brandConfig.ts). */
   config: SeriesBrandRow;
 }
@@ -50,6 +53,8 @@ export interface SeriesBrandRow {
   displayName: string;
   brandName: string | null;
   siteUrl: string | null;
+  /** Extra origins (public: they are already site hosts); toBrandConfig turns site_url + these into `hosts`. */
+  siteAliases?: string[];
   tagline: string | null;
   metaDescription: string | null;
   supportEmail: string | null;
@@ -68,6 +73,11 @@ interface SiteCache {
   at: number;
   byId: Map<string, SeriesSite>;
   byOrigin: Map<string, SeriesSite>;
+  /**
+   * Pending custom host (attached/ready, not yet cut over) -> site. Looked up by brandRowFor and the
+   * gate state ONLY; getSeriesOrigins() never reads it, so CORS trust still starts at cutover.
+   */
+  byPendingHost: Map<string, SeriesSite>;
 }
 
 const CACHE_TTL_MS = 60_000;
@@ -94,8 +104,11 @@ async function load(): Promise<SiteCache> {
       tagline: true, metaDescription: true, supportEmail: true, logoUrl: true, logoLightUrl: true,
       faviconUrl: true, ogImageUrl: true, themeClass: true, themeTokens: true, flyerTemplateKey: true,
       flyerArt: true, configVersion: true,
+      pendingDomain: true, pendingDomainStatus: true,
+      siteGate: { select: { passwordHash: true, version: true } },
     },
   });
+  const byPendingHost = new Map<string, SeriesSite>();
   const byId = new Map<string, SeriesSite>();
   const byOrigin = new Map<string, SeriesSite>();
   for (const r of rows) {
@@ -112,9 +125,11 @@ async function load(): Promise<SiteCache> {
       emailReplyTo: r.emailReplyTo ?? null,
       emailDomain: r.emailDomain ?? null,
       emailDomainVerifiedAt: r.emailDomainVerifiedAt ?? null,
+      gated: !!r.siteGate?.passwordHash,
+      gateVersion: r.siteGate?.version ?? 1,
       config: {
         id: r.id, slug: r.slug, name: r.name, displayName: r.displayName, brandName: r.brandName ?? null,
-        siteUrl: r.siteUrl ?? null, tagline: r.tagline ?? null, metaDescription: r.metaDescription ?? null,
+        siteUrl: r.siteUrl ?? null, siteAliases: Array.isArray(r.siteAliases) ? r.siteAliases : [], tagline: r.tagline ?? null, metaDescription: r.metaDescription ?? null,
         supportEmail: r.supportEmail ?? null, logoUrl: r.logoUrl ?? null, logoLightUrl: r.logoLightUrl ?? null,
         faviconUrl: r.faviconUrl ?? null, ogImageUrl: r.ogImageUrl ?? null, themeClass: r.themeClass ?? null,
         themeTokens: r.themeTokens ?? null, flyerTemplateKey: r.flyerTemplateKey ?? null,
@@ -124,6 +139,8 @@ async function load(): Promise<SiteCache> {
     byId.set(r.id, site);
     byOrigin.set(origin, site);
   }
+  // Pending custom hosts: the TXT ownership proof precedes attach, so an attached/ready host is the
+  // partner's. Never shadows a real site_url/alias (added after those below).
   // Aliases resolve to the canonical site, but never shadow another series' own site_url.
   for (const site of byId.values()) {
     for (const alias of site.aliases) {
@@ -131,7 +148,14 @@ async function load(): Promise<SiteCache> {
       if (a && !byOrigin.has(a)) byOrigin.set(a, site);
     }
   }
-  return { at: Date.now(), byId, byOrigin };
+  for (const r of rows) {
+    if (r.pendingDomain && (r.pendingDomainStatus === 'attached' || r.pendingDomainStatus === 'ready')) {
+      const o = normalizeOrigin(`https://${r.pendingDomain}`);
+      const site = byId.get(r.id);
+      if (o && site && !byOrigin.has(o)) byPendingHost.set(o, site);
+    }
+  }
+  return { at: Date.now(), byId, byOrigin, byPendingHost };
 }
 
 /** Active series that have a site_url, cached 60 s. Never throws: on DB error returns the stale/empty cache. */
@@ -155,7 +179,7 @@ export async function getSeriesSites(): Promise<SiteCache> {
     return await inflight;
   } catch (err) {
     console.error('siteBrand: failed to load series sites, using fallback', err);
-    return cache ?? { at: 0, byId: new Map(), byOrigin: new Map() };
+    return cache ?? { at: 0, byId: new Map(), byOrigin: new Map(), byPendingHost: new Map() };
   }
 }
 
@@ -183,7 +207,14 @@ export async function getSeriesOrigins(): Promise<Set<string>> {
 export async function brandRowFor(
   q: { host?: string | null; slug?: string | null },
 ): Promise<{ row: SeriesBrandRow | null; degraded: boolean }> {
-  const { at, byId, byOrigin } = await getSeriesSites();
+  const { site, degraded } = await resolveSite(q);
+  return { row: site ? site.config : null, degraded };
+}
+
+async function resolveSite(
+  q: { host?: string | null; slug?: string | null },
+): Promise<{ site: SeriesSite | undefined; degraded: boolean }> {
+  const { at, byId, byOrigin, byPendingHost } = await getSeriesSites();
   const degraded = at === 0 && byId.size === 0;
   let site: SeriesSite | undefined;
   if (q.slug) {
@@ -191,9 +222,17 @@ export async function brandRowFor(
     for (const s of byId.values()) if (s.slug.toLowerCase() === slug) { site = s; break; }
   } else if (q.host) {
     const o = normalizeOrigin(`https://${q.host}`);
-    if (o) site = byOrigin.get(o);
+    if (o) site = byOrigin.get(o) ?? byPendingHost.get(o);
   }
-  return { row: site ? site.config : null, degraded };
+  return { site, degraded };
+}
+
+/** Gate state for a request host or slug (same resolution as brandRowFor, incl. pending hosts). */
+export async function gateStateFor(
+  q: { host?: string | null; slug?: string | null },
+): Promise<{ state: { seriesId: string; gated: boolean; v: number } | null; degraded: boolean }> {
+  const { site, degraded } = await resolveSite(q);
+  return { state: site ? { seriesId: site.id, gated: site.gated, v: site.gateVersion } : null, degraded };
 }
 
 /** Drop the cached series sites so the next lookup reloads (used after a sender revert). */

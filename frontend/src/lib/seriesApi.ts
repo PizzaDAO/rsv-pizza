@@ -38,6 +38,8 @@ export interface EventSeries {
   emailReplyTo?: string | null;
   emailDomain?: string | null;
   emailDomainVerifiedAt?: string | null;
+  /** Whether a site gate password is set (admin list only; the hash never leaves the backend). */
+  sitePasswordSet?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -53,7 +55,12 @@ export interface SeriesChecklistDefault {
   seriesId: string | null;
 }
 
-export type SeriesInput = Partial<Omit<EventSeries, 'id' | 'createdAt' | 'updatedAt' | 'emailDomainVerifiedAt'>> & { slug?: string; name?: string };
+export type SeriesInput = Partial<Omit<EventSeries, 'id' | 'createdAt' | 'updatedAt' | 'emailDomainVerifiedAt' | 'sitePasswordSet'>> & {
+  slug?: string;
+  name?: string;
+  /** Write-only site gate password: 8-200 chars sets it, null removes it, omitted leaves it unchanged. */
+  sitePassword?: string | null;
+};
 
 export async function fetchEventSeriesList(): Promise<{ series: EventSeries[] }> {
   return apiRequest<{ series: EventSeries[] }>('/api/admin/series');

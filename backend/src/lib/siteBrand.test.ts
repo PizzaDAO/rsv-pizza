@@ -13,6 +13,9 @@ import {
   brandedSeriesBySlug,
   normalizeOrigin,
   _resetSiteBrandCache,
+  brandRowFor,
+  gateStateFor,
+  getSeriesOrigins,
 } from './siteBrand.js';
 import { brand } from '../config/brand.js';
 
@@ -222,5 +225,49 @@ describe('siteBrand', () => {
     expect(normalizeOrigin(' https://A.b/// ')).toBe('https://a.b');
     expect(normalizeOrigin('')).toBeNull();
     expect(normalizeOrigin(undefined)).toBeNull();
+  });
+});
+
+describe('pending custom host + gate state (wl-multi-domain)', () => {
+  const PARTNER = {
+    ...TEAM1, id: 'series-partner', slug: 'partner', siteUrl: 'https://partner.rsv.pizza',
+    pendingDomain: 'events.partner.example.org', pendingDomainStatus: 'attached',
+    siteGate: { passwordHash: '$2a$10$' + 'a'.repeat(53), version: 3 },
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    _resetSiteBrandCache();
+    mockPrisma.eventSeries.findMany.mockResolvedValue([PARTNER, { ...MONAD, siteGate: null }]);
+  });
+
+  it('a pending attached/ready host resolves in brandRowFor and gateStateFor but NOT in getSeriesOrigins', async () => {
+    expect((await brandRowFor({ host: 'events.partner.example.org' })).row?.slug).toBe('partner');
+    expect((await gateStateFor({ host: 'events.partner.example.org' })).state).toEqual({ seriesId: 'series-partner', gated: true, v: 3 });
+    const origins = await getSeriesOrigins();
+    expect(origins.has('https://events.partner.example.org')).toBe(false);
+    expect(origins.has('https://partner.rsv.pizza')).toBe(true);
+  });
+
+  it.each(['requested', 'dns_ok', null])('a %s pending host does not resolve', async (status) => {
+    mockPrisma.eventSeries.findMany.mockResolvedValue([{ ...PARTNER, pendingDomainStatus: status }]);
+    _resetSiteBrandCache();
+    expect((await brandRowFor({ host: 'events.partner.example.org' })).row).toBeNull();
+  });
+
+  it('a pending host never shadows another series\' real site_url', async () => {
+    mockPrisma.eventSeries.findMany.mockResolvedValue([{ ...PARTNER, pendingDomain: 'monad.rsv.pizza' }, MONAD]);
+    _resetSiteBrandCache();
+    expect((await brandRowFor({ host: 'monad.rsv.pizza' })).row?.slug).toBe('monad');
+  });
+
+  it('gate state: no gate row is gated:false, v defaults to 1; the hash is never kept in the cache', async () => {
+    const g = await gateStateFor({ slug: 'monad' });
+    expect(g.state).toEqual({ seriesId: 'series-monad', gated: false, v: 1 });
+    const { byId } = await getSeriesSites();
+    expect(JSON.stringify([...byId.values()])).not.toContain('$2a$');
+  });
+
+  it('unknown host: state null, not degraded', async () => {
+    expect(await gateStateFor({ host: 'nope.example.org' })).toEqual({ state: null, degraded: false });
   });
 });

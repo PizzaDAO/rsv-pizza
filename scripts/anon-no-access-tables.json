@@ -21,6 +21,7 @@
     "hackathon_votes",
     "party_booths",
     "series_admins",
-    "series_audit"
+    "series_audit",
+    "series_site_gates"
   ]
 }

@@ -65,6 +65,7 @@ describe('GET /api/brand-config', () => {
     expect(res.headers['cache-control']).toBe('public, max-age=60, s-maxage=60, stale-while-revalidate=86400');
     expect(res.headers.etag).toBeTruthy();
     expect(res.body).toEqual({
+      hosts: ['pizza.example.org', 'alt.example.org'],
       v: 7,
       slug: 'example',
       seriesId: 'series-ex',
@@ -93,9 +94,16 @@ describe('GET /api/brand-config', () => {
       expect(text).not.toContain(secret);
     }
     expect(Object.keys(res.body).sort()).toEqual([
-      'description', 'domain', 'faviconUrl', 'flyer', 'hasCustomOgImage', 'logoLightUrl', 'logoUrl', 'name',
+      'description', 'domain', 'faviconUrl', 'flyer', 'hasCustomOgImage', 'hosts', 'logoLightUrl', 'logoUrl', 'name',
       'ogImageUrl', 'seriesId', 'slug', 'supportEmail', 'tagline', 'themeClass', 'themeVars', 'tokens', 'url', 'v',
     ]);
+  });
+
+  it('exposes hosts: site_url host plus alias hosts, nothing else', async () => {
+    const res = await request(app).get('/api/brand-config?host=pizza.example.org');
+    expect(res.body.hosts).toContain('pizza.example.org');
+    expect(res.body.hosts).toContain('alt.example.org');
+    expect(res.body.hosts.every((h: string) => !/[/:]/.test(h))).toBe(true);
   });
 
   it('resolves an alias host and a slug', async () => {

@@ -23,11 +23,14 @@ describe('isAllowedOrigin', () => {
     'https://rsvpizza-monad-abc123xyz-pizza-dao.vercel.app',
     'https://rsvpizza-swc-git-foo-pizza-dao.vercel.app',
     'https://rsvpizza-doge-abc123xyz-pizza-dao.vercel.app',
+    'https://rsvpizza-brands-git-wl-multi-gate-pizza-dao.vercel.app',
+    'https://rsvpizza-brands-abc123xyz-pizza-dao.vercel.app',
   ])('allows %s', (o) => expect(isAllowedOrigin(o, ALLOWED)).toBe(true));
 
   it.each([
     'https://rsvpizza.vercel.app', // foreign app, not ours
     'https://rsvpizza-pizza-dao.vercel.app', // foreign app, not ours
+    'https://rsvpizza-brands.vercel.app', // bare alias of the shared brands project: not a preview
     'https://rsvpizza-evil.vercel.app',
     'https://rsvpizza-git-x-attacker-team.vercel.app',
     'https://rsvpizza.evil.com',
