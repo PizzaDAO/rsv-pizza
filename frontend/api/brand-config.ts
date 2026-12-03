@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
-import { cleanHost, EMPTY_SCRIPT, pickFromSnapshot, renderBrandScript, type RuntimeBrandConfig } from './_brandConfig.js';
+import { brandMultiOn, cleanHost, effectiveBrand, EMPTY_SCRIPT, pickFromSnapshot, renderBrandScript, type RuntimeBrandConfig } from './_brandConfig.js';
 
 /**
  * /brand-config.js (vercel.json rewrites it here with the request host). A blocking script loaded
@@ -59,8 +59,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(404).setHeader('Content-Type', 'text/plain').send('Not found');
   }
 
-  const slug = (process.env.VITE_BRAND_SERIES_SLUG || '').trim().toLowerCase();
-  const host = cleanHost(req.query.host) || cleanHost(req.headers['x-forwarded-host']) || cleanHost(req.headers.host);
+  const multi = brandMultiOn();
+  let slug = (process.env.VITE_BRAND_SERIES_SLUG || '').trim().toLowerCase();
+  let host = cleanHost(req.query.host) || cleanHost(req.headers['x-forwarded-host']) || cleanHost(req.headers.host);
+  // Cache policy for a successful brand response; vercel.app responses depend on the cookie, so
+  // they must never sit in a shared CDN entry.
+  let cache = CACHE;
+  let privateCache = false;
+  if (multi) {
+    // The shared brands project: the brand is the request host (the real Host header, not the
+    // spoofable ?host=), or on *.vercel.app only the wl_brand cookie. VITE_BRAND_SERIES_SLUG is ignored.
+    const realHost = cleanHost(req.headers['x-forwarded-host']) || cleanHost(req.headers.host) || host;
+    const eff = effectiveBrand(realHost, req.headers.cookie);
+    slug = eff?.kind === 'slug' ? eff.slug : '';
+    host = eff?.kind === 'host' ? eff.host : '';
+    privateCache = realHost.endsWith('.vercel.app');
+    if (privateCache) {
+      cache = 'private, no-store';
+      res.setHeader('Vary', 'Cookie');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    }
+    res.setHeader('x-wl-multi', '1');
+  }
   const key = slug || host;
   res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
   if (!key) {
@@ -71,17 +91,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const got = await fetchConfig(slug, host);
   if (got.kind === 'ok') {
     lastGood.set(key, got.cfg);
-    res.setHeader('Cache-Control', CACHE);
+    res.setHeader('Cache-Control', cache);
     return res.status(200).send(renderBrandScript(got.cfg));
   }
   if (got.kind === 'unknown') {
-    res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=30');
+    res.setHeader('Cache-Control', privateCache ? 'private, no-store' : 'public, max-age=30, s-maxage=30');
     return res.status(200).send(EMPTY_SCRIPT);
   }
 
   const fallback = lastGood.get(key) ?? pickFromSnapshot(readSnapshot(), slug, host);
   if (fallback) {
-    res.setHeader('Cache-Control', 'public, max-age=10, s-maxage=10');
+    res.setHeader('Cache-Control', privateCache ? 'private, no-store' : 'public, max-age=10, s-maxage=10');
     return res.status(200).send(renderBrandScript(fallback));
   }
   res.setHeader('Cache-Control', 'no-store');

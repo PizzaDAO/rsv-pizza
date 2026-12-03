@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { applyBrandOverlay, type OverlayableBrand } from './brandRuntime';
+import { applyBrandOverlay, pickBundledBrand, type OverlayableBrand } from './brandRuntime';
 
 const base: OverlayableBrand = {
   name: 'Base Pizza',
@@ -57,5 +57,30 @@ describe('applyBrandOverlay', () => {
     expect(out.name).toBe('Base Pizza');
     expect(out.themeClass).toBe('');
     expect(out.supportEmail).toBe('help@base.example.org');
+  });
+});
+
+describe('pickBundledBrand', () => {
+  const configs = [
+    { slug: 'doge', domain: 'doge.rsv.pizza', hosts: ['doge.rsv.pizza', 'doge-alias.example.org'] },
+    { slug: 'team1', domain: 'team1.rsv.pizza', hosts: ['team1.rsv.pizza'] },
+  ];
+  it('matches by domain or alias host', () => {
+    expect((pickBundledBrand(configs, 'doge.rsv.pizza', '') as { slug: string }).slug).toBe('doge');
+    expect((pickBundledBrand(configs, 'Doge-Alias.example.org', '') as { slug: string }).slug).toBe('doge');
+    expect(pickBundledBrand(configs, 'nobody.example.org', '')).toBeUndefined();
+  });
+  it('ignores the wl_brand cookie on real hosts', () => {
+    expect((pickBundledBrand(configs, 'doge.rsv.pizza', 'wl_brand=team1') as { slug: string }).slug).toBe('doge');
+  });
+  it('uses only the cookie slug on *.vercel.app', () => {
+    expect((pickBundledBrand(configs, 'x-pizza-dao.vercel.app', 'a=1; wl_brand=team1') as { slug: string }).slug).toBe('team1');
+    expect(pickBundledBrand(configs, 'x-pizza-dao.vercel.app', '')).toBeUndefined();
+    expect(pickBundledBrand(configs, 'x-pizza-dao.vercel.app', 'wl_brand=bad slug')).toBeUndefined();
+    expect(pickBundledBrand(configs, 'vercel.app.evil.example.org', 'wl_brand=team1')).toBeUndefined();
+  });
+  it('tolerates a missing or malformed snapshot', () => {
+    expect(pickBundledBrand(null, 'doge.rsv.pizza', '')).toBeUndefined();
+    expect(pickBundledBrand([null, 3, 'x'], 'doge.rsv.pizza', '')).toBeUndefined();
   });
 });

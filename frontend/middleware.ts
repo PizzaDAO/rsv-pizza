@@ -413,62 +413,31 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Content-Security-Policy': "frame-ancestors 'none'",
 };
 
-export default async function middleware(request: Request) {
-  const url = new URL(request.url);
+/**
+ * Event / project-page OG rewrite for a crawler request. Returns the rewritten HTML response, or
+ * null to fall through to the normal SPA (the caller decides what that means). Shared by the legacy
+ * path (opts exactly as before) and multi-brand mode (host-keyed brand, no-store on vercel.app).
+ */
+interface EventOgOpts {
+  /** The series slug a legacy deploy is pinned to ('' when none / in multi mode). */
+  scopedSlug: string;
+  /** The runtime brand config for this request, or null. */
+  resolveBrand: (apiUrl: string) => Promise<RuntimeBrandCfg | null>;
+  /** Extra request headers for the internal HTML re-fetch (multi mode forwards cookies). */
+  innerHeaders: Record<string, string>;
+  /** Extra response headers (multi mode adds x-wl-multi / noindex). */
+  extraHeaders: Record<string, string>;
+  cacheControl: string;
+}
+
+async function eventOgResponse(request: Request, url: URL, opts: EventOgOpts): Promise<Response | null> {
   const pathname = url.pathname;
-
-  // Optional password gate (white-label previews). Inert unless SITE_PASSWORD is set.
-  const sitePassword = process.env.SITE_PASSWORD;
-  if (sitePassword) {
-    const gated = await siteGate(request, sitePassword, process.env.SITE_GATE_BYPASS);
-    if (gated) return gated;
-  }
-
-  // Home page: only runtime-brand builds rewrite it (and only for crawlers); everything else is untouched.
-  if (pathname === '/') {
-    if (!brandRuntimeOn()) return next();
-    const ua = request.headers.get('user-agent');
-    if (!ua || ua === 'RSVPizza-OG-Rewriter' || !isCrawler(ua)) return next();
-    try {
-      const apiUrl = process.env.VITE_API_URL || 'https://backend-pizza-dao.vercel.app';
-      const cfg = await getBrandConfig(url.hostname, apiUrl, (process.env.VITE_BRAND_SERIES_SLUG || '').trim().toLowerCase());
-      if (!cfg || !cfg.name || !cfg.url) return next();
-      const original = await fetch(request.url, { headers: { 'User-Agent': 'RSVPizza-OG-Rewriter', Accept: 'text/html' } });
-      if (!original.ok) return next();
-      const html = rewriteMeta(await original.text(), homeMeta(cfg));
-      return new Response(html, {
-        status: 200,
-        headers: {
-          ...SECURITY_HEADERS,
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
-        },
-      });
-    } catch (error) {
-      console.error('OG middleware error (home):', error);
-      return next();
-    }
-  }
-
-  // Skip known non-event paths and files with extensions (e.g. .js, .css, .png)
-  if (
-    SKIP_PREFIXES.some((p) => pathname.startsWith(p)) ||
-    pathname.includes('.')
-  ) {
-    return next();
-  }
-
-  // Only rewrite OG tags for crawlers/bots — regular browsers don't use them.
-  // Also skip the OG rewriter's own internal fetch to prevent infinite loop.
-  const userAgent = request.headers.get('user-agent');
-  if (!userAgent || userAgent === 'RSVPizza-OG-Rewriter' || !isCrawler(userAgent)) return next();
-
   // Extract slug (remove leading slash and trailing slash). Hackathon PR 6: /:slug/projects and
   // /:slug/projects/:projectSlug get project OG tags; any other multi-segment path is not an event.
   const trimmed = pathname.replace(/^\//, '').replace(/\/$/, '');
   const projectsPath = /^([^/]+)\/projects(?:\/([a-z0-9]+(?:-[a-z0-9]+)*))?$/.exec(trimmed);
   const slug = projectsPath ? projectsPath[1] : trimmed;
-  if (!slug || slug.includes('/')) return next(); // multi-segment paths are not event slugs
+  if (!slug || slug.includes('/')) return null; // multi-segment paths are not event slugs
 
   try {
     // Fetch event data from the backend API
@@ -481,24 +450,24 @@ export default async function middleware(request: Request) {
 
     if (!apiResponse.ok) {
       // Event not found or API error -- fall through to normal SPA
-      return next();
+      return null;
     }
 
     const data = await apiResponse.json();
     const event = data?.event;
-    if (!event) return next();
+    if (!event) return null;
 
     // Runtime brand config (VITE_BRAND_RUNTIME=1): origin, name and series scope come from the DB
     // config for this host/series. Unknown or unavailable config falls back to the env below.
-    const scopedSlug = (process.env.VITE_BRAND_SERIES_SLUG || '').trim();
-    const rt = brandRuntimeOn() ? await getBrandConfig(url.hostname, apiUrl, scopedSlug.toLowerCase()) : null;
+    const scopedSlug = opts.scopedSlug;
+    const rt = await opts.resolveBrand(apiUrl);
 
     // White-label: a series-scoped deployment only emits event OG tags for its own series.
     // Anything else (or an unresolvable series) falls through to the SPA's generic brand tags.
     // Inlined on purpose: unbundled Node ESM cannot resolve extensionless relative imports.
     let brandSeriesOg: string | null = null;
     if (rt && rt.seriesId) {
-      if (!event.eventSeriesId || event.eventSeriesId !== rt.seriesId) return next();
+      if (!event.eventSeriesId || event.eventSeriesId !== rt.seriesId) return null;
       brandSeriesOg = (rt.ogImageUrl || '').trim() || null;
     } else if (scopedSlug) {
       let mine: { id: string; ogImageUrl?: string | null } | null = null;
@@ -508,7 +477,7 @@ export default async function middleware(request: Request) {
       } catch {
         mine = null;
       }
-      if (!mine || !event.eventSeriesId || event.eventSeriesId !== mine.id) return next();
+      if (!mine || !event.eventSeriesId || event.eventSeriesId !== mine.id) return null;
       brandSeriesOg = (mine.ogImageUrl || '').trim() || null;
     }
 
@@ -532,18 +501,18 @@ export default async function middleware(request: Request) {
           : `${apiUrl}/api/parties/${encodeURIComponent(event.id)}/hackathon/gallery`,
         { headers: { Accept: 'application/json' } }
       );
-      if (!r.ok) return next();
+      if (!r.ok) return null;
       const body = await r.json();
       if (projectSlug) {
         const proj = body?.project;
-        if (!proj?.name) return next();
+        if (!proj?.name) return null;
         const text = proj.tagline || (proj.description ? stripMarkdown(proj.description) : '');
         projectMeta = {
           title: `${proj.name} · ${event.name || 'Hackathon'}`,
           description: (text || `A hackathon project from ${event.name || 'this event'}`).substring(0, 300),
         };
       } else {
-        if (!body?.available) return next();
+        if (!body?.available) return null;
         const n = Array.isArray(body.projects) ? body.projects.length : 0;
         projectMeta = {
           title: `Projects · ${event.name || 'Hackathon'}`,
@@ -621,6 +590,7 @@ export default async function middleware(request: Request) {
     const originalResponse = await fetch(request.url, {
       headers: {
         // Override user-agent so this request doesn't re-trigger the middleware
+        ...opts.innerHeaders,
         'User-Agent': 'RSVPizza-OG-Rewriter',
         Accept: 'text/html',
       },
@@ -643,15 +613,485 @@ export default async function middleware(request: Request) {
       status: 200,
       headers: {
         ...SECURITY_HEADERS,
+        ...opts.extraHeaders,
         'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+        'Cache-Control': opts.cacheControl,
       },
     });
   } catch (error) {
     // On any error, fall through to normal SPA behavior
     console.error('OG middleware error:', error);
+    return null;
+  }
+}
+
+// ---- Multi-brand mode (VITE_BRAND_MULTI=1, wl-multi-domain PR 17b) ----
+// Only the shared brands project sets VITE_BRAND_MULTI. Everything below is reached solely through
+// `middleware()` when that flag is on; the default site and the legacy per-brand projects never enter it.
+// Inlined on purpose (unbundled Node ESM): effectiveBrand is duplicated in api/_brandConfig.ts and
+// src/config/brandRuntime.ts, and a parity test pins the copies together.
+
+export const BRAND_COOKIE = 'wl_brand';
+export const BRAND_SLUG_RE = /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$/;
+const BRAND_COOKIE_MAX_AGE = 60 * 60 * 24 * 30;
+const GATE_V2_PREFIX = 'v2';
+
+export function brandMultiOn(): boolean {
+  return (process.env.VITE_BRAND_MULTI || '').trim() === '1';
+}
+
+export type EffectiveBrand = { kind: 'slug'; slug: string } | { kind: 'host'; host: string } | null;
+
+/** Which brand a request is for: the host, or on *.vercel.app only the public wl_brand cookie slug. */
+export function effectiveBrand(hostname: string, cookieHeader: string | null | undefined): EffectiveBrand {
+  const host = (hostname || '').trim().toLowerCase().replace(/:\d+$/, '');
+  if (!host) return null;
+  if (host.endsWith('.vercel.app')) {
+    const c = readCookie(cookieHeader ?? null, BRAND_COOKIE);
+    return c && BRAND_SLUG_RE.test(c) ? { kind: 'slug', slug: c } : null;
+  }
+  return { kind: 'host', host };
+}
+
+/** Single-segment paths that are app routes, not event slugs (crawlers get the brand home meta). */
+const MULTI_RESERVED_SEGMENTS = new Set([
+  'new', 'events', 'series', 'account', 'admin', 'brand-admin', 'partner', 'partners', 'leaderboard', 'map',
+  'payments', 'photos', 'login', 'create', 'gpp', 'pizza-index', 'tax-form', 'underboss', 'shipping',
+  'suggestions', 'report', 'venue-report', 'run', 'checkin', 'dj', 'judge', 'display', 'link', 'invoice', 'mou',
+  'host', 'rsvp', 'auth', 'parties',
+]);
+
+function multiHeaders(vercelHost: boolean): Record<string, string> {
+  return { 'x-wl-multi': '1', ...(vercelHost ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}) };
+}
+
+function htmlPage(status: number, title: string, message: string, vercelHost: boolean, extra: Record<string, string> = {}): Response {
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>${escapeHtml(title)}</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#111;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:24px}p{margin:0;color:#bbb}</style>
+</head><body><p>${escapeHtml(message)}</p></body></html>`;
+  return new Response(html, {
+    status,
+    headers: {
+      ...SECURITY_HEADERS,
+      ...multiHeaders(vercelHost),
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow',
+      ...extra,
+    },
+  });
+}
+
+/** The neutral "no brand resolved" page. Never lists slugs. */
+function unknownSitePage(vercelHost: boolean): Response {
+  return htmlPage(404, 'Unknown site', vercelHost ? 'Unknown site. Add ?brand=<slug> to the URL.' : 'Unknown site.', vercelHost);
+}
+
+function unavailablePage(vercelHost: boolean): Response {
+  return htmlPage(503, 'Temporarily unavailable', 'Temporarily unavailable. Please try again shortly.', vercelHost, { 'Retry-After': '30' });
+}
+
+function multiGateForm(nextPath: string, message: string | null, status: number, vercelHost: boolean, extra: Record<string, string> = {}): Response {
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Password required</title>
+<style>
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#111;color:#fff;font-family:system-ui,sans-serif}
+  form{display:flex;flex-direction:column;gap:12px;width:min(320px,86vw)}
+  input,button{font:inherit;padding:12px 14px;border-radius:8px;border:1px solid #444;background:#1c1c1c;color:#fff}
+  button{background:#fff;color:#111;border:0;font-weight:600;cursor:pointer}
+  p{margin:0;color:#ff7b7b;font-size:14px}
+</style></head><body>
+<form method="POST" action="${GATE_PATH}">
+  <input type="password" name="password" placeholder="Password" autofocus autocomplete="current-password" required>
+  <input type="hidden" name="next" value="${escapeAttr(nextPath)}">
+  ${message ? `<p>${escapeHtml(message)}</p>` : ''}
+  <button type="submit">Enter</button>
+</form></body></html>`;
+  return new Response(html, {
+    status,
+    headers: {
+      ...SECURITY_HEADERS,
+      ...multiHeaders(vercelHost),
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow',
+      ...extra,
+    },
+  });
+}
+
+// ---- Per-host gate state (backend /api/site-gate) ----
+export interface GateState {
+  known: boolean;
+  seriesId?: string;
+  gated?: boolean;
+  v?: number;
+}
+const GATE_STATE_TTL_MS = 60_000;
+const GATE_CACHE_MAX = 500;
+const gateStateCache = new Map<string, { at: number; state: GateState }>();
+
+/** Test hook: forget every cached gate state / brand config. */
+export function resetMultiCaches(): void {
+  gateStateCache.clear();
+  brandCfgCache.clear();
+}
+
+const brandKeyString = (b: NonNullable<EffectiveBrand>) => (b.kind === 'slug' ? `slug:${b.slug}` : `host:${b.host}`);
+const brandQuery = (b: NonNullable<EffectiveBrand>) =>
+  b.kind === 'slug' ? `slug=${encodeURIComponent(b.slug)}` : `host=${encodeURIComponent(b.host)}`;
+
+function cacheGateState(key: string, state: GateState, at = Date.now()): void {
+  if (!gateStateCache.has(key) && gateStateCache.size >= GATE_CACHE_MAX) {
+    const oldest = gateStateCache.keys().next().value;
+    if (oldest !== undefined) gateStateCache.delete(oldest);
+  }
+  gateStateCache.set(key, { at, state });
+}
+
+/**
+ * The gate state for a brand. 60 s in-isolate cache, 2 s timeout; a failed refresh keeps the last
+ * good value (retry in 10 s). Throws when there is nothing to serve (cold isolate + backend down,
+ * or SITE_GATE_KEY unset/short): callers fail CLOSED.
+ */
+export async function getGateState(brand: NonNullable<EffectiveBrand>, apiUrl: string, gateKey: string, force = false): Promise<GateState> {
+  const key = brandKeyString(brand);
+  const hit = gateStateCache.get(key);
+  if (!force && hit && Date.now() - hit.at < GATE_STATE_TTL_MS) return hit.state;
+  try {
+    if (gateKey.length < 32) throw new Error('SITE_GATE_KEY not configured');
+    const r = await fetch(`${apiUrl}/api/site-gate/state?${brandQuery(brand)}`, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${gateKey}` },
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!r.ok) throw new Error(`site-gate state HTTP ${r.status}`);
+    const body = (await r.json()) as GateState;
+    if (!body || typeof body.known !== 'boolean') throw new Error('site-gate state: unexpected body');
+    const state: GateState = body.known
+      ? { known: true, seriesId: body.seriesId, gated: !!body.gated, v: typeof body.v === 'number' ? body.v : 0 }
+      : { known: false };
+    if (state.known && !state.seriesId) throw new Error('site-gate state: missing seriesId');
+    cacheGateState(key, state);
+    return state;
+  } catch (err) {
+    if (hit) {
+      cacheGateState(key, hit.state, Date.now() - GATE_STATE_TTL_MS + 10_000);
+      return hit.state;
+    }
+    throw err;
+  }
+}
+
+type VerifyResult =
+  | { kind: 'ok'; seriesId: string; v: number }
+  | { kind: 'wrong' }
+  | { kind: 'limited'; retryAfter: number }
+  | { kind: 'error' };
+
+async function verifyGatePassword(
+  brand: NonNullable<EffectiveBrand>,
+  password: string,
+  clientIp: string,
+  apiUrl: string,
+  gateKey: string,
+): Promise<VerifyResult> {
+  try {
+    const r = await fetch(`${apiUrl}/api/site-gate/verify`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${gateKey}`,
+        // Trusted by the backend only because the bearer matched. Always sent: a missing header
+        // would put every visitor in one shared rate-limit bucket.
+        'x-gate-client-ip': clientIp,
+      },
+      body: JSON.stringify({ ...(brand.kind === 'slug' ? { slug: brand.slug } : { host: brand.host }), password }),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (r.status === 429) {
+      const body = (await r.json().catch(() => ({}))) as { retryAfter?: number };
+      return { kind: 'limited', retryAfter: Math.max(1, Number(body.retryAfter) || Number(r.headers.get('retry-after')) || 60) };
+    }
+    if (!r.ok) return { kind: 'error' };
+    const body = (await r.json()) as { ok?: boolean; seriesId?: string; v?: number };
+    if (body.ok === true && typeof body.seriesId === 'string' && Number.isInteger(body.v)) {
+      return { kind: 'ok', seriesId: body.seriesId, v: body.v as number };
+    }
+    return body.ok === false ? { kind: 'wrong' } : { kind: 'error' };
+  } catch {
+    return { kind: 'error' };
+  }
+}
+
+async function hmacRaw(key: ArrayBuffer | string, message: string): Promise<ArrayBuffer> {
+  const enc = new TextEncoder();
+  const keyData = typeof key === 'string' ? enc.encode(key) : key;
+  const k = await crypto.subtle.importKey('raw', keyData, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return crypto.subtle.sign('HMAC', k, enc.encode(message));
+}
+const toHex = (buf: ArrayBuffer) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+
+/** `v2.<v>.<hex>`: HMAC over (actual hostname, series id, version) with a key derived from SITE_GATE_KEY. */
+export async function gateCookieValue(gateKey: string, hostname: string, seriesId: string, v: number): Promise<string> {
+  const cookieKey = await hmacRaw(gateKey, 'site-gate-cookie-v2');
+  const mac = await hmacRaw(cookieKey, `site-gate-v2|${hostname.toLowerCase()}|${seriesId}|${v}`);
+  return `${GATE_V2_PREFIX}.${v}.${toHex(mac)}`;
+}
+
+async function bypassValid(request: Request): Promise<boolean> {
+  const secret = process.env.SITE_GATE_BYPASS;
+  const presented = request.headers.get(BYPASS_HEADER);
+  if (!secret || secret.length < BYPASS_MIN_LENGTH || !presented) return false;
+  const a = await hmacHex(secret, 'site-gate-bypass-v1|' + presented);
+  const b = await hmacHex(secret, 'site-gate-bypass-v1|' + secret);
+  return timingSafeEqual(a, b);
+}
+
+function clientIpOf(request: Request): string {
+  const real = request.headers.get('x-real-ip');
+  if (real && real.trim()) return real.trim().slice(0, 64);
+  const fwd = (request.headers.get('x-forwarded-for') || '').split(',')[0].trim();
+  return fwd ? fwd.slice(0, 64) : 'unknown';
+}
+
+function minutesText(seconds: number): string {
+  const m = Math.max(1, Math.ceil(seconds / 60));
+  return `${m} minute${m === 1 ? '' : 's'}`;
+}
+
+async function multiMiddleware(request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  const pathname = url.pathname;
+  const host = url.hostname.toLowerCase();
+  const vercelHost = host.endsWith('.vercel.app');
+  const cookieHeader = request.headers.get('cookie');
+  const pass = () => next({ headers: multiHeaders(vercelHost) });
+
+  // 1. ?brand=<slug> (only on *.vercel.app): set the public wl_brand cookie and redirect without it.
+  if (vercelHost && url.searchParams.has('brand')) {
+    const val = (url.searchParams.get('brand') || '').trim().toLowerCase();
+    if (val && !BRAND_SLUG_RE.test(val)) return htmlPage(400, 'Bad request', 'Invalid brand.', true);
+    const clean = new URL(url);
+    clean.searchParams.delete('brand');
+    return new Response(null, {
+      status: 303,
+      headers: {
+        ...SECURITY_HEADERS,
+        ...multiHeaders(true),
+        Location: safeNext(clean.pathname + clean.search),
+        'Set-Cookie': val
+          ? `${BRAND_COOKIE}=${val}; Path=/; Secure; SameSite=Lax; Max-Age=${BRAND_COOKIE_MAX_AGE}`
+          : `${BRAND_COOKIE}=; Path=/; Secure; SameSite=Lax; Max-Age=0`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  // 2. Which brand? None means a neutral 404: the SPA shell is never served without one.
+  const brand = effectiveBrand(host, cookieHeader);
+  if (!brand) return unknownSitePage(vercelHost);
+
+  const apiUrl = process.env.VITE_API_URL || 'https://backend-pizza-dao.vercel.app';
+  const gateKey = process.env.SITE_GATE_KEY || '';
+  const wantsHtml = (request.headers.get('accept') || '').includes('text/html');
+  const openAsset = wantsHtml ? pathname.startsWith('/assets/') : isOpenAsset(pathname);
+
+  // 3. Gate state (fail closed: nothing to serve -> 503, except open assets).
+  let state: GateState | null = null;
+  try {
+    state = await getGateState(brand, apiUrl, gateKey);
+  } catch (err) {
+    console.error('site-gate state unavailable:', err instanceof Error ? err.message : 'unknown error');
+  }
+  if (!state) return openAsset ? pass() : unavailablePage(vercelHost);
+  if (!state.known) return unknownSitePage(vercelHost);
+
+  // 4. Gate.
+  if (state.gated && !(await bypassValid(request))) {
+    if (pathname === GATE_PATH) {
+      if (request.method !== 'POST') {
+        return new Response(null, { status: 303, headers: { ...SECURITY_HEADERS, ...multiHeaders(vercelHost), Location: '/', 'Cache-Control': 'no-store' } });
+      }
+      let submitted = '';
+      let nextPath = '/';
+      try {
+        const form = await request.formData();
+        submitted = String(form.get('password') ?? '');
+        nextPath = safeNext(form.get('next'));
+      } catch {
+        /* malformed body -> treated as a wrong password */
+      }
+      if (!submitted || submitted.length > 200) return multiGateForm(nextPath, 'Incorrect password.', 401, vercelHost);
+      const res = await verifyGatePassword(brand, submitted, clientIpOf(request), apiUrl, gateKey);
+      if (res.kind === 'ok') {
+        // Trust the `v` the backend just returned, and refresh the cached state so the new cookie
+        // is valid immediately even if this isolate's cached `v` was stale.
+        cacheGateState(brandKeyString(brand), { known: true, seriesId: res.seriesId, gated: true, v: res.v });
+        const cookie = await gateCookieValue(gateKey, host, res.seriesId, res.v);
+        return new Response(null, {
+          status: 303,
+          headers: {
+            ...SECURITY_HEADERS,
+            ...multiHeaders(vercelHost),
+            Location: nextPath,
+            // Host-only on purpose: no Domain attribute.
+            'Set-Cookie': `${GATE_COOKIE}=${cookie}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${COOKIE_MAX_AGE}`,
+            'Cache-Control': 'no-store',
+          },
+        });
+      }
+      if (res.kind === 'limited') {
+        return multiGateForm(nextPath, `Too many attempts, try again in ${minutesText(res.retryAfter)}.`, 429, vercelHost, { 'Retry-After': String(res.retryAfter) });
+      }
+      if (res.kind === 'error') return multiGateForm(nextPath, 'Try again shortly.', 503, vercelHost);
+      return multiGateForm(nextPath, 'Incorrect password.', 401, vercelHost);
+    }
+
+    if (!openAsset) {
+      const presented = readCookie(cookieHeader, GATE_COOKIE) || '';
+      const m = /^v2\.(\d{1,9})\.([0-9a-f]{64})$/.exec(presented);
+      let ok = false;
+      // A cookie minted by another isolate after a password change carries a newer v than this
+      // isolate's cached one: re-fetch the state once instead of re-prompting for up to 60 s.
+      if (m && Number(m[1]) > (state.v as number)) {
+        try {
+          state = await getGateState(brand, apiUrl, gateKey, true);
+        } catch {
+          /* keep the cached state; the cookie then fails closed below */
+        }
+        if (!state.known) return unknownSitePage(vercelHost);
+        if (!state.gated) return pass();
+      }
+      if (m && Number(m[1]) === state.v) {
+        const expected = await gateCookieValue(gateKey, host, state.seriesId as string, state.v as number);
+        ok = timingSafeEqual(presented, expected);
+      }
+      if (!ok) return multiGateForm(safeNext(pathname + url.search), null, 401, vercelHost);
+    }
+  }
+
+  // 5. Crawler meta, per host. Browsers (and the OG rewriter's own re-fetch) pass straight through.
+  const ua = request.headers.get('user-agent');
+  if (!ua || ua === 'RSVPizza-OG-Rewriter' || !isCrawler(ua)) return pass();
+  if (pathname.includes('.') || ['/api/', '/assets/', '/_next/', '/og-static/'].some((p) => pathname.startsWith(p))) return pass();
+
+  const brandSlug = brand.kind === 'slug' ? brand.slug : '';
+  // Series scoping needs the id: without one, fail closed (no meta rewrite).
+  const cfg = await getBrandConfig(host, apiUrl, brandSlug);
+  if (!cfg || !cfg.seriesId || !cfg.name || !cfg.url) return pass();
+
+  const innerHeaders: Record<string, string> = {};
+  const fwdCookie = request.headers.get('cookie');
+  if (fwdCookie) innerHeaders.Cookie = fwdCookie;
+  const bypass = request.headers.get(BYPASS_HEADER);
+  if (bypass) innerHeaders[BYPASS_HEADER] = bypass;
+  const cacheControl = vercelHost ? 'private, no-store' : 'public, s-maxage=300, stale-while-revalidate=600';
+  const extraHeaders = multiHeaders(vercelHost);
+
+  const trimmed = pathname.replace(/^\//, '').replace(/\/$/, '');
+  const isProjects = /^[^/]+\/projects(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)?$/.test(trimmed);
+  const isEventPath =
+    pathname !== '/' &&
+    !SKIP_PREFIXES.some((p) => pathname.startsWith(p)) &&
+    (isProjects || (!trimmed.includes('/') && !MULTI_RESERVED_SEGMENTS.has(trimmed.toLowerCase())));
+
+  try {
+    if (isEventPath) {
+      const ev = await eventOgResponse(request, url, {
+        scopedSlug: '',
+        resolveBrand: async () => cfg,
+        innerHeaders,
+        extraHeaders,
+        cacheControl,
+      });
+      if (ev) return ev;
+    }
+    // Home, app pages (/events, /series/x, /create...) and events that aren't this brand's:
+    // the brand's home meta, never the shared build's static default tags.
+    const original = await fetch(request.url, { headers: { ...innerHeaders, 'User-Agent': 'RSVPizza-OG-Rewriter', Accept: 'text/html' } });
+    if (!original.ok) return pass();
+    const html = rewriteMeta(await original.text(), homeMeta(cfg));
+    return new Response(html, {
+      status: 200,
+      headers: { ...SECURITY_HEADERS, ...extraHeaders, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': cacheControl },
+    });
+  } catch (error) {
+    console.error('OG middleware error (multi):', error);
+    return pass();
+  }
+}
+
+export default async function middleware(request: Request) {
+  // The shared brands project (VITE_BRAND_MULTI=1) has its own host-keyed path. Every other deploy
+  // (the default site and the legacy per-brand projects) takes the code below, unchanged.
+  if (brandMultiOn()) return multiMiddleware(request);
+
+  const url = new URL(request.url);
+  const pathname = url.pathname;
+
+  // Optional password gate (white-label previews). Inert unless SITE_PASSWORD is set.
+  const sitePassword = process.env.SITE_PASSWORD;
+  if (sitePassword) {
+    const gated = await siteGate(request, sitePassword, process.env.SITE_GATE_BYPASS);
+    if (gated) return gated;
+  }
+
+  // Home page: only runtime-brand builds rewrite it (and only for crawlers); everything else is untouched.
+  if (pathname === '/') {
+    if (!brandRuntimeOn()) return next();
+    const ua = request.headers.get('user-agent');
+    if (!ua || ua === 'RSVPizza-OG-Rewriter' || !isCrawler(ua)) return next();
+    try {
+      const apiUrl = process.env.VITE_API_URL || 'https://backend-pizza-dao.vercel.app';
+      const cfg = await getBrandConfig(url.hostname, apiUrl, (process.env.VITE_BRAND_SERIES_SLUG || '').trim().toLowerCase());
+      if (!cfg || !cfg.name || !cfg.url) return next();
+      const original = await fetch(request.url, { headers: { 'User-Agent': 'RSVPizza-OG-Rewriter', Accept: 'text/html' } });
+      if (!original.ok) return next();
+      const html = rewriteMeta(await original.text(), homeMeta(cfg));
+      return new Response(html, {
+        status: 200,
+        headers: {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+        },
+      });
+    } catch (error) {
+      console.error('OG middleware error (home):', error);
+      return next();
+    }
+  }
+
+  // Skip known non-event paths and files with extensions (e.g. .js, .css, .png)
+  if (
+    SKIP_PREFIXES.some((p) => pathname.startsWith(p)) ||
+    pathname.includes('.')
+  ) {
     return next();
   }
+
+  // Only rewrite OG tags for crawlers/bots — regular browsers don't use them.
+  // Also skip the OG rewriter's own internal fetch to prevent infinite loop.
+  const userAgent = request.headers.get('user-agent');
+  if (!userAgent || userAgent === 'RSVPizza-OG-Rewriter' || !isCrawler(userAgent)) return next();
+
+  const legacy = await eventOgResponse(request, url, {
+    scopedSlug: (process.env.VITE_BRAND_SERIES_SLUG || '').trim(),
+    resolveBrand: async (apiUrl) =>
+      brandRuntimeOn() ? getBrandConfig(url.hostname, apiUrl, (process.env.VITE_BRAND_SERIES_SLUG || '').trim().toLowerCase()) : null,
+    innerHeaders: {},
+    extraHeaders: {},
+    cacheControl: 'public, s-maxage=300, stale-while-revalidate=600',
+  });
+  return legacy ?? next();
 }
 
 export const config = {

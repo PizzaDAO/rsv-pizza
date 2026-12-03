@@ -5,6 +5,8 @@
     "backend/src/config/brand.ts",
     "backend/src/generated/openapi.ts",
     "frontend/src/lib/supabase.ts",
+    "frontend/api/_brand-snapshot.json",
+    "frontend/src/config/brandRuntime.test.ts",
     "frontend/src/i18n/",
     "backend/src/lib/siteBrand.test.ts",
     "backend/src/lib/resendSend.test.ts",

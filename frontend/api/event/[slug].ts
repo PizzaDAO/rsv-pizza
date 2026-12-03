@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { brandSeriesSlug, ogFallbackImage, partyAllowedOnBrand, type OgSeries } from '../_ogBrand.js';
+import { brandSeriesSlug, ogFallbackImage, partyAllowedOnBrand, type OgBrandEnv, type OgSeries } from '../_ogBrand.js';
+import { brandMultiOn, cleanHost, effectiveBrand, type RuntimeBrandConfig } from '../_brandConfig.js';
 
 // The helpers Vercel's Node runtime adds to req/res. Declared here instead of importing
 // @vercel/node, which only supplied these types and pulled in a vulnerable undici.
@@ -65,6 +66,58 @@ async function getBrandSeries(): Promise<OgSeries | null> {
   }
   if (series) seriesCache = { at: Date.now(), series };
   return series;
+}
+
+/** What this request renders as: site origin, brand name/tagline, and the series scope. */
+interface BrandCtx {
+  siteUrl: string;
+  name: string;
+  tagline: string;
+  /** Env-shaped scope for the _ogBrand helpers. */
+  env: OgBrandEnv;
+  series: OgSeries | null;
+}
+
+// Multi-brand mode (VITE_BRAND_MULTI=1): the brand comes from the request host (or the wl_brand
+// cookie on *.vercel.app), via the backend's public /api/brand-config. VITE_BRAND_SERIES_SLUG and
+// the VITE_BRAND_* env are ignored. Null = no/unknown brand (the caller answers 404).
+const multiCache = new Map<string, { at: number; cfg: RuntimeBrandConfig | null }>();
+async function getMultiBrandCtx(req: VercelRequest): Promise<BrandCtx | null> {
+  const host = cleanHost(req.headers['x-forwarded-host']) || cleanHost(req.headers.host);
+  const eff = effectiveBrand(host, req.headers.cookie);
+  if (!eff) return null;
+  const key = eff.kind === 'slug' ? `slug:${eff.slug}` : `host:${eff.host}`;
+  let hit = multiCache.get(key);
+  if (!hit || Date.now() - hit.at >= 60_000) {
+    let cfg: RuntimeBrandConfig | null = hit?.cfg ?? null;
+    let failed = false;
+    try {
+      const qs = eff.kind === 'slug' ? `slug=${encodeURIComponent(eff.slug)}` : `host=${encodeURIComponent(eff.host)}`;
+      const r = await fetch(`${API_URL}/api/brand-config?${qs}`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(2500) });
+      if (r.status === 404) cfg = null;
+      else if (r.ok) {
+        const body = (await r.json()) as RuntimeBrandConfig;
+        if (body && typeof body.slug === 'string' && typeof body.seriesId === 'string') cfg = body;
+        else failed = true;
+      } else failed = true;
+    } catch {
+      failed = true; // keep the last good copy
+    }
+    // Never cache a miss caused by a backend error: only a real 404 or a good config is cached.
+    if (failed && !cfg) return null;
+    hit = { at: Date.now(), cfg };
+    if (multiCache.size >= 200) multiCache.clear();
+    multiCache.set(key, hit);
+  }
+  const cfg = hit.cfg;
+  if (!cfg || !cfg.slug || !cfg.seriesId || !cfg.url) return null;
+  return {
+    siteUrl: cfg.url.replace(/\/+$/, ''),
+    name: (cfg.name || '').trim() || BRAND_NAME,
+    tagline: (cfg.tagline || '').trim() || BRAND_TAGLINE,
+    env: { VITE_BRAND_SERIES_SLUG: cfg.slug },
+    series: { id: cfg.seriesId, slug: cfg.slug, ogImageUrl: cfg.ogImageUrl, logoUrl: cfg.logoUrl },
+  };
 }
 
 async function getPartyBySlug(slug: string) {
@@ -164,21 +217,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.redirect(302, `/${slug}`);
   }
 
+  // Multi mode: no resolvable brand means no page (never the default tags).
+  let ctx: BrandCtx = { siteUrl: SITE_URL, name: BRAND_NAME, tagline: BRAND_TAGLINE, env: process.env, series: null };
+  if (brandMultiOn()) {
+    const multi = await getMultiBrandCtx(req);
+    if (!multi) return res.status(404).setHeader('Content-Type', 'text/plain').send('Not found');
+    ctx = multi;
+  }
+  const siteUrl = ctx.siteUrl;
+  const brandName = ctx.name;
+
   try {
-    const brandSeries = await getBrandSeries();
-    const fallbackImage = ogFallbackImage(process.env, SITE_URL, brandSeries);
+    const brandSeries = brandMultiOn() ? ctx.series : await getBrandSeries();
+    const fallbackImage = ogFallbackImage(ctx.env, siteUrl, brandSeries);
     let party = await getPartyBySlug(slug as string);
     // White-label: a brand deployment only serves its own series' events; anything else looks
     // exactly like an unknown slug.
-    if (party && !partyAllowedOnBrand(process.env, party, brandSeries)) party = null;
+    if (party && !partyAllowedOnBrand(ctx.env, party, brandSeries)) party = null;
 
     if (!party) {
       return res.status(200).setHeader('Content-Type', 'text/html').send(generateHTML({
-        title: `Event Not Found | ${BRAND_NAME}`,
+        title: `Event Not Found | ${brandName}`,
         description: 'This event could not be found.',
         image: fallbackImage,
-        url: `${SITE_URL}/${slug}`,
-      }));
+        url: `${siteUrl}/${slug}`,
+      }, brandName));
     }
 
     // Build meta tag content
@@ -216,36 +279,36 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     let imageUrl = party.event_image_url;
     if (imageUrl) {
       if (imageUrl.startsWith('/')) {
-        imageUrl = `${SITE_URL}${imageUrl}`;
+        imageUrl = `${siteUrl}${imageUrl}`;
       } else if (!imageUrl.startsWith('http')) {
-        imageUrl = `${SITE_URL}/${imageUrl}`;
+        imageUrl = `${siteUrl}/${imageUrl}`;
       }
     } else {
       imageUrl = fallbackImage;
     }
 
     const pageUrl = party.custom_url
-      ? `${SITE_URL}/${party.custom_url}`
-      : `${SITE_URL}/${party.invite_code}`;
+      ? `${siteUrl}/${party.custom_url}`
+      : `${siteUrl}/${party.invite_code}`;
 
     return res.status(200).setHeader('Content-Type', 'text/html').send(generateHTML({
-      title: `${title} | ${BRAND_NAME}`,
+      title: `${title} | ${brandName}`,
       description,
       image: imageUrl,
       url: pageUrl,
       eventDate: party.date,
       eventLocation: party.address,
       eventDuration: party.duration,
-    }));
+    }, brandName));
 
   } catch (error) {
     console.error('Error fetching party for OG tags:', error);
     return res.status(200).setHeader('Content-Type', 'text/html').send(generateHTML({
-      title: `${BRAND_NAME} - ${BRAND_TAGLINE}`,
+      title: `${brandName} - ${ctx.tagline}`,
       description: 'Plan the perfect pizza order for your party guests.',
-      image: ogFallbackImage(process.env, SITE_URL, null),
-      url: `${SITE_URL}/${slug}`,
-    }));
+      image: ogFallbackImage(ctx.env, siteUrl, brandMultiOn() ? ctx.series : null),
+      url: `${siteUrl}/${slug}`,
+    }, brandName));
   }
 }
 
@@ -259,7 +322,7 @@ interface MetaTagsOptions {
   eventDuration?: number;
 }
 
-function generateHTML(options: MetaTagsOptions): string {
+function generateHTML(options: MetaTagsOptions, siteName: string): string {
   const { title, description, image, url, eventDate, eventLocation, eventDuration } = options;
 
   let endTime = '';
@@ -288,7 +351,7 @@ function generateHTML(options: MetaTagsOptions): string {
   <meta property="og:image" content="${escapeHtml(image)}">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:site_name" content="${escapeHtml(BRAND_NAME)}">
+  <meta property="og:site_name" content="${escapeHtml(siteName)}">
 
   <!-- Twitter -->
   <meta name="twitter:card" content="summary_large_image">
