@@ -2,61 +2,54 @@
  * White-label brand config (frontend).
  *
  * Single source of truth for brand-specific chrome: name, domain, logo, colors,
- * support email. Every value falls back to the RSV.Pizza defaults, so with NO
- * `VITE_BRAND_*` env vars set the app renders exactly as before — deploying a
- * different brand is purely a matter of setting these at the Vercel project
- * level. See plans/whitelabel-brand-config.md.
- *
- * Vite inlines `import.meta.env.VITE_*` at build time; each brand is its own
- * deploy, so build-time config is sufficient (no runtime tenant lookup).
+ * support email. The defaults below are the RSV.Pizza constants. White-label brands
+ * are not configured by build env: on the shared brands project
+ * (`VITE_BRAND_RUNTIME=1` + `VITE_BRAND_MULTI=1`) the DB series config
+ * (window.__BRAND__, from the blocking /brand-config.js) is overlaid on these
+ * defaults at runtime. See docs/whitelabel-deploy.md.
  *
  * IMPORTANT: import `BRAND` / `brandUrl` here instead of hardcoding "RSV.Pizza",
  * "rsv.pizza", logo paths, etc. in components. The brand-hardcoding CI check
  * (.github/workflows/brand-check.yml) enforces this for new code.
  */
 
-import { applyBrandOverlay, pickBundledBrand, runtimeFlag, type RuntimeBrand } from './brandRuntime';
-
-const env = import.meta.env;
+import { applyBrandOverlay, pickBundledBrand, runtimeFlag, type OverlayableBrand, type RuntimeBrand } from './brandRuntime';
 
 /** Bare domain, no scheme, no trailing slash. e.g. "rsv.pizza" */
-const domain = (env.VITE_BRAND_DOMAIN || 'rsv.pizza').trim().replace(/\/+$/, '');
+const domain = 'rsv.pizza';
 
-const brandDefaults = {
+const brandDefaults: OverlayableBrand = {
   /** Display name used in UI chrome + meta titles. */
-  name: (env.VITE_BRAND_NAME || 'RSV.Pizza').trim(),
+  name: 'RSV.Pizza',
   /** Short tagline / product descriptor. */
-  tagline: (env.VITE_BRAND_TAGLINE || 'Pizza Party Planner').trim(),
+  tagline: 'Pizza Party Planner',
   /** Bare domain (no scheme). */
   domain,
   /** Canonical https origin, no trailing slash. e.g. "https://rsv.pizza" */
   url: `https://${domain}`,
-  /** Header/nav logo. Defaults to the bundled /logo.png. */
-  logoUrl: (env.VITE_BRAND_LOGO_URL || '/logo.png').trim(),
+  /** Header/nav logo. The bundled /logo.png. */
+  logoUrl: '/logo.png',
   /** Social share / OG image. */
-  ogImageUrl: (env.VITE_BRAND_OG_IMAGE || '/logo.png').trim(),
-  /** Browser-tab icon. Defaults to the logo (previous behavior). */
-  faviconUrl: (env.VITE_BRAND_FAVICON_URL || env.VITE_BRAND_LOGO_URL || '/logo.png').trim(),
+  ogImageUrl: '/logo.png',
+  /** Browser-tab icon (the logo). */
+  faviconUrl: '/logo.png',
   /** True when a brand supplied its own (wide, 1200x630) OG image. */
-  hasCustomOgImage: !!(env.VITE_BRAND_OG_IMAGE || '').trim(),
+  hasCustomOgImage: false,
   /** User-facing support address. */
-  supportEmail: (env.VITE_BRAND_SUPPORT_EMAIL || 'help@rsv.pizza').trim(),
+  supportEmail: 'help@rsv.pizza',
   /**
    * Optional theme class applied at the app root (see index.css). Empty string
-   * = the default `:root` theme (current RSV.Pizza dark theme). Precedent: the
-   * existing `.gpp-theme` class.
+   * = the default `:root` theme (current RSV.Pizza dark theme). A runtime brand
+   * config supplies its own class (e.g. `brand-doge`).
    */
-  themeClass: (env.VITE_BRAND_THEME_CLASS || '').trim(),
+  themeClass: '',
   /** Default meta description (BrandHelmet + index.html). */
-  description: (env.VITE_BRAND_DESCRIPTION || 'Invite your friends to share some pizza!').trim(),
-  /**
-   * Event series this build is scoped to (white-label deploys). Empty string =
-   * unscoped (rsv.pizza). Not consumed yet; wired up in a later PR.
-   */
-  seriesSlug: (env.VITE_BRAND_SERIES_SLUG || '').trim(),
-  /** True when this build is a white-label (non-default) brand. */
-  isBranded: !!(env.VITE_BRAND_NAME || env.VITE_BRAND_DOMAIN || '').trim(),
-} as const;
+  description: 'Invite your friends to share some pizza!',
+  /** Event series this build is scoped to. Empty string = unscoped (rsv.pizza); runtime brands set it. */
+  seriesSlug: '',
+  /** True when this is a white-label (non-default) brand; only the runtime overlay sets it. */
+  isBranded: false,
+};
 
 // Shared brands project (VITE_BRAND_MULTI=1): if /brand-config.js failed to load, fall back to the
 // copy of the public brand configs bundled into this build, picked by host (or the wl_brand cookie
@@ -69,10 +62,10 @@ if (__BRAND_MULTI__) {
 
 /**
  * VITE_BRAND_RUNTIME=1 builds overlay the DB config (window.__BRAND__, set by the blocking
- * /brand-config.js) onto these env defaults. Otherwise `__BRAND_RUNTIME__` is a compile-time false,
- * the overlay is stripped from the bundle, and BRAND is exactly the env-derived object above.
+ * /brand-config.js) onto these these defaults. Otherwise `__BRAND_RUNTIME__` is a compile-time false,
+ * the overlay is stripped from the bundle, and BRAND is exactly the constant object above.
  */
-export const BRAND: typeof brandDefaults = __BRAND_RUNTIME__
+export const BRAND: OverlayableBrand = __BRAND_RUNTIME__
   ? applyBrandOverlay(brandDefaults, (window as unknown as { __BRAND__?: RuntimeBrand }).__BRAND__)
   : brandDefaults;
 

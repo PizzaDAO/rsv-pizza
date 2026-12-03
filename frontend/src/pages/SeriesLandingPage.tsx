@@ -174,7 +174,7 @@ export function SeriesLandingPage({ slugOverride, showCreateCta }: SeriesLanding
           {series.description && (
             <p className="text-theme-text-secondary whitespace-pre-line max-w-2xl mx-auto">{series.description}</p>
           )}
-          {globalDay && (__BRAND_RUNTIME__ ? ['doge-theme', 'brand-doge'].includes(BRAND.themeClass) : BRAND.themeClass === 'doge-theme') && (
+          {globalDay && (__BRAND_RUNTIME__ && BRAND.themeClass === 'brand-doge') && (
             <img src="/brands/doge/frame.png" alt="" className="doge-hero mx-auto mt-6 w-full max-w-md" />
           )}
         </header>

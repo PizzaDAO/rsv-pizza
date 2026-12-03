@@ -8,7 +8,7 @@ import { brandMultiOn, cleanHost, effectiveBrand, EMPTY_SCRIPT, pickFromSnapshot
  * the app runs, so the brand never flashes. Inert (404) on every deploy that doesn't set the flag.
  *
  * Fallback chain: backend (CDN-cached upstream) -> this instance's last good copy -> the build-time
- * snapshot (api/_brand-snapshot.json) -> an empty script (the app then uses its VITE_BRAND_* env).
+ * snapshot (api/_brand-snapshot.json) -> an empty script (the app then uses its built-in default brand).
  */
 type VercelRequest = IncomingMessage & { query: Record<string, string | string[]> };
 type VercelResponse = ServerResponse & {
@@ -60,7 +60,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   const multi = brandMultiOn();
-  let slug = (process.env.VITE_BRAND_SERIES_SLUG || '').trim().toLowerCase();
+  let slug = '';
   let host = cleanHost(req.query.host) || cleanHost(req.headers['x-forwarded-host']) || cleanHost(req.headers.host);
   // Cache policy for a successful brand response; vercel.app responses depend on the cookie, so
   // they must never sit in a shared CDN entry.
@@ -68,7 +68,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   let privateCache = false;
   if (multi) {
     // The shared brands project: the brand is the request host (the real Host header, not the
-    // spoofable ?host=), or on *.vercel.app only the wl_brand cookie. VITE_BRAND_SERIES_SLUG is ignored.
+    // spoofable ?host=), or on *.vercel.app only the wl_brand cookie.
     const realHost = cleanHost(req.headers['x-forwarded-host']) || cleanHost(req.headers.host) || host;
     const eff = effectiveBrand(realHost, req.headers.cookie);
     slug = eff?.kind === 'slug' ? eff.slug : '';

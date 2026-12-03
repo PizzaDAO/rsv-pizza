@@ -157,12 +157,6 @@ describe('multi mode: brand selection', () => {
     expect(res.status).toBe(401);
     expect(mock.stateCalls).toEqual(['?slug=team1']);
   });
-
-  it('ignores VITE_BRAND_SERIES_SLUG entirely', async () => {
-    vi.stubEnv('VITE_BRAND_SERIES_SLUG', 'team1');
-    await middleware(new Request('https://doge.rsv.pizza/', { headers: html }));
-    expect(mock.stateCalls).toEqual(['?host=doge.rsv.pizza']);
-  });
 });
 
 describe('multi mode: per-host gate', () => {
@@ -371,7 +365,7 @@ describe('multi mode: crawler meta per host', () => {
   });
 });
 
-describe('legacy mode is unchanged with VITE_BRAND_MULTI unset', () => {
+describe('the default site (VITE_BRAND_MULTI unset) has no multi behaviour', () => {
   it('never sets x-wl-multi, never calls site-gate, and does not treat vercel.app specially', async () => {
     vi.stubEnv('VITE_BRAND_MULTI', '');
     const res = await middleware(new Request('https://x-pizza-dao.vercel.app/?brand=doge', { headers: html }));

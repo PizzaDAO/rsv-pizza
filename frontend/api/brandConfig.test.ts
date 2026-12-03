@@ -165,7 +165,6 @@ describe('/brand-config.js handler', () => {
   const realFetch = globalThis.fetch;
   beforeEach(() => {
     vi.stubEnv('VITE_BRAND_RUNTIME', '1');
-    vi.stubEnv('VITE_BRAND_SERIES_SLUG', '');
   });
   afterEach(() => {
     globalThis.fetch = realFetch;
@@ -230,7 +229,6 @@ describe('/brand-config.js handler in multi mode', () => {
     seen.length = 0;
     vi.stubEnv('VITE_BRAND_RUNTIME', '1');
     vi.stubEnv('VITE_BRAND_MULTI', '1');
-    vi.stubEnv('VITE_BRAND_SERIES_SLUG', 'team1');
     globalThis.fetch = vi.fn(async (u: any) => {
       seen.push(String(u));
       return new Response(JSON.stringify({ slug: 'multi', name: 'Multi Pizza' }), { status: 200 });
@@ -241,7 +239,7 @@ describe('/brand-config.js handler in multi mode', () => {
     vi.unstubAllEnvs();
   });
 
-  it('keys by the request host, ignores VITE_BRAND_SERIES_SLUG, sends x-wl-multi and the normal cache', async () => {
+  it('keys by the request host, sends x-wl-multi and the normal cache', async () => {
     const { res, headers } = await call({ host: 'multi-a.example.org' }, { host: 'multi-a.example.org', cookie: 'wl_brand=doge' });
     expect(res.statusCode).toBe(200);
     expect(seen[0]).toContain('/api/brand-config?host=multi-a.example.org');
@@ -279,7 +277,6 @@ describe('/brand-config.js handler in multi mode', () => {
 
   it('is unchanged when VITE_BRAND_MULTI is off: no x-wl-multi, the cookie is ignored', async () => {
     vi.stubEnv('VITE_BRAND_MULTI', '');
-    vi.stubEnv('VITE_BRAND_SERIES_SLUG', '');
     const { headers } = await call({ host: 'legacy.example.org' }, { host: 'legacy.example.org', cookie: 'wl_brand=doge' });
     expect(headers['x-wl-multi']).toBeUndefined();
     expect(seen[0]).toContain('host=legacy.example.org');

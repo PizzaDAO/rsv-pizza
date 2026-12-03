@@ -45,7 +45,7 @@ const PreviewContent: React.FC<{ brandName: string }> = ({ brandName }) => (
 );
 
 /**
- * The live preview renders in an iframe so the page's own theme classes (an old `.doge-theme` etc. on
+ * The live preview renders in an iframe so the page's own theme classes (a brand class such as `.brand-doge` on
  * <html>) cannot bleed into it: the frame's <html> carries only `wl-theme` (+ `wl-light`) and the derived
  * variables, with this app's stylesheets copied in. The live page is never touched, and the font
  * stylesheets the preview needs live in the frame's own <head> (removed with it on unmount).

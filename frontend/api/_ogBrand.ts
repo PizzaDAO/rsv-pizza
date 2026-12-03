@@ -1,6 +1,9 @@
 /**
  * White-label helpers for the OG endpoint (api/event/[slug].ts). The leading underscore keeps
- * Vercel from deploying this file as its own function. Pure: env and series data are passed in.
+ * Vercel from deploying this file as its own function. Pure: series data is passed in.
+ *
+ * `series` is the brand's series on the shared brands project (resolved from the request host),
+ * or null on the default site, which is unscoped.
  */
 
 export interface OgSeries {
@@ -10,46 +13,25 @@ export interface OgSeries {
   logoUrl?: string | null;
 }
 
-export interface OgBrandEnv {
-  VITE_BRAND_SERIES_SLUG?: string;
-  VITE_BRAND_OG_IMAGE?: string;
-  VITE_BRAND_LOGO_URL?: string;
-}
-
-/** The series slug this deployment is scoped to, or '' on the default (unbranded / unscoped) site. */
-export function brandSeriesSlug(env: OgBrandEnv): string {
-  return (env.VITE_BRAND_SERIES_SLUG || '').trim();
-}
-
 /**
- * Whether a party may be served on this deployment. Unscoped deployments serve everything
- * (unchanged). A series-scoped deployment serves only parties in its own series; if the series
- * could not be resolved it fails closed.
+ * Whether a party may be served for this brand. The default site (no series) serves everything. A
+ * brand site serves only parties in its own series.
  */
 export function partyAllowedOnBrand(
-  env: OgBrandEnv,
   party: { event_series_id?: string | null },
   series: OgSeries | null,
 ): boolean {
-  if (!brandSeriesSlug(env)) return true;
-  if (!series) return false;
+  if (!series) return true;
   return !!party.event_series_id && party.event_series_id === series.id;
 }
 
 /**
- * Image used when an event has none (and for the "not found" page). Default deployments keep
- * /logo.png. A brand deployment uses its own OG image, then its logo (env first, then the series'
- * own settings), before falling back to /logo.png.
+ * Image used when an event has none (and for the "not found" page). The default site keeps
+ * /logo.png. A brand uses its series' OG image, then its logo, before falling back to /logo.png.
  */
-export function ogFallbackImage(env: OgBrandEnv, siteUrl: string, series: OgSeries | null): string {
-  const scoped = !!brandSeriesSlug(env) || !!(env.VITE_BRAND_OG_IMAGE || env.VITE_BRAND_LOGO_URL || '').trim();
-  if (!scoped) return `${siteUrl}/logo.png`;
-  const pick =
-    (env.VITE_BRAND_OG_IMAGE || '').trim() ||
-    (series?.ogImageUrl || '').trim() ||
-    (env.VITE_BRAND_LOGO_URL || '').trim() ||
-    (series?.logoUrl || '').trim() ||
-    '/logo.png';
+export function ogFallbackImage(siteUrl: string, series: OgSeries | null): string {
+  if (!series) return `${siteUrl}/logo.png`;
+  const pick = (series.ogImageUrl || '').trim() || (series.logoUrl || '').trim() || '/logo.png';
   if (/^https?:\/\//i.test(pick)) return pick;
   return `${siteUrl}${pick.startsWith('/') ? '' : '/'}${pick}`;
 }
