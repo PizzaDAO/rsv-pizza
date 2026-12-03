@@ -136,7 +136,9 @@ export function screensVerdict(result, { slug, legacySha }) {
   if (result.brand !== slug) return { ok: false, reason: `result.json is for brand "${result.brand}", not "${slug}"` };
   if (result.pass !== true) return { ok: false, reason: 'the screenshot diff did not pass' };
   if (!result.sha) return { ok: false, reason: 'result.json has no sha (re-run brand-screens with --sha <legacy production sha>)' };
-  if (legacySha && result.sha !== legacySha) return { ok: false, reason: 'the screenshot run was for a different commit than the legacy production deployment' };
+  // Accept an abbreviated sha (>= 7 chars) on either side.
+  const sameSha = (a, b) => a.length >= 7 && b.length >= 7 && (a.startsWith(b) || b.startsWith(a));
+  if (legacySha && !sameSha(result.sha, legacySha)) return { ok: false, reason: 'the screenshot run was for a different commit than the legacy production deployment' };
   return { ok: true, reason: 'screens passed at the same commit' };
 }
 
