@@ -157,12 +157,6 @@ describe('multi mode: brand selection', () => {
     expect(res.status).toBe(401);
     expect(mock.stateCalls).toEqual(['?slug=team1']);
   });
-
-  it('ignores VITE_BRAND_SERIES_SLUG entirely', async () => {
-    vi.stubEnv('VITE_BRAND_SERIES_SLUG', 'team1');
-    await middleware(new Request('https://doge.rsv.pizza/', { headers: html }));
-    expect(mock.stateCalls).toEqual(['?host=doge.rsv.pizza']);
-  });
 });
 
 describe('multi mode: per-host gate', () => {
@@ -290,7 +284,7 @@ describe('multi mode: per-host gate', () => {
 
   it('does not allow open redirects via next', async () => {
     mock.verifyReply = () => new Response(JSON.stringify({ ok: true, seriesId: 's-doge', v: 3 }), { status: 200 });
-    for (const evil of ['//evil.example.org', 'https://evil.example.org', '/\\evil.example.org']) {
+    for (const evil of ['//evil.example.org', 'https://evil.example.org', '/\\evil.example.org', '/\t/evil.com', '/\n/evil.com', '/caf\u00e9\u4e2d', '/a\u0000b']) {
       expect((await post('doge.rsv.pizza', PASSWORD, {}, evil)).headers.get('location')).toBe('/');
     }
   });
@@ -302,6 +296,26 @@ describe('multi mode: per-host gate', () => {
     expect(isNext(ok)).toBe(true);
     const bad = await middleware(new Request('https://doge.rsv.pizza/', { headers: { ...html, 'x-site-gate-bypass': 'c'.repeat(40) } }));
     expect(bad.status).toBe(401);
+  });
+
+  it('refuses the bypass secret as a query param, and ignores the header when the secret is unset, empty or under 32 chars', async () => {
+    const secret = 'b'.repeat(40);
+    vi.stubEnv('SITE_GATE_BYPASS', secret);
+    const q = await middleware(new Request(`https://doge.rsv.pizza/some-event?x-site-gate-bypass=${secret}`, { headers: html }));
+    expect(q.status).toBe(401);
+    for (const bad of [undefined, '', 'a'.repeat(31)]) {
+      if (bad === undefined) delete process.env.SITE_GATE_BYPASS;
+      else vi.stubEnv('SITE_GATE_BYPASS', bad);
+      const res = await middleware(new Request('https://doge.rsv.pizza/some-event', { headers: { ...html, 'x-site-gate-bypass': bad ?? 'anything' } }));
+      expect(res.status).toBe(401);
+    }
+  });
+
+  it('gates an allowlisted file requested as a page, and non-allowlisted paths even with Accept */*', async () => {
+    expect((await middleware(new Request('https://doge.rsv.pizza/logo.png', { headers: { accept: 'text/html,application/xhtml+xml' } }))).status).toBe(401);
+    for (const p of ['/x.png', '/index.html', '/cdn/a.jpg']) {
+      expect((await middleware(new Request(`https://doge.rsv.pizza${p}`, { headers: { accept: '*/*' } }))).status).toBe(401);
+    }
   });
 
   it('fails closed (503, no-store) on a cold isolate with the backend down; open assets still pass', async () => {
@@ -371,7 +385,7 @@ describe('multi mode: crawler meta per host', () => {
   });
 });
 
-describe('legacy mode is unchanged with VITE_BRAND_MULTI unset', () => {
+describe('the default site (VITE_BRAND_MULTI unset) has no multi behaviour', () => {
   it('never sets x-wl-multi, never calls site-gate, and does not treat vercel.app specially', async () => {
     vi.stubEnv('VITE_BRAND_MULTI', '');
     const res = await middleware(new Request('https://x-pizza-dao.vercel.app/?brand=doge', { headers: html }));

@@ -25,7 +25,7 @@ describe('data file', () => {
     }
   });
 
-  it('doge derives exactly the variables the old .doge-theme block set', () => {
+  it('doge derives exactly the variables the old doge theme block set', () => {
     const t = parseThemeTokens(data.doge.themeTokens, { allowOverrides: true });
     if (!t.ok) throw new Error(t.errors.join('; '));
     const v = deriveThemeVars(t.tokens);
@@ -132,7 +132,7 @@ describe('runner source', () => {
 
 function fakeDb(initial: Record<string, any> = {}) {
   const row: Record<string, any> = {
-    id: '11111111-1111-1111-1111-111111111111', slug: 'doge', theme_class: 'doge-theme', theme_tokens: null,
+    id: '11111111-1111-1111-1111-111111111111', slug: 'doge', theme_class: 'legacy-theme', theme_tokens: null,
     tagline: null, meta_description: null, favicon_url: null, config_version: 1, ...initial,
   };
   const audits: any[] = [];
@@ -190,7 +190,7 @@ describe('apply / rollback against a fake database', () => {
     expect(db.audits).toHaveLength(1);
     expect(db.audits[0].actor_kind).toBe('system');
     expect(db.audits[0].action).toBe('brand-tokens.apply');
-    expect(db.audits[0].snapshot.themeClass).toBe('doge-theme');
+    expect(db.audits[0].snapshot.themeClass).toBe('legacy-theme');
     expect(db.audits[0].snapshot.themeTokens).toBeNull();
     expect(Object.keys(db.audits[0].changes)).toContain('themeTokens');
     // timeouts are SET LOCAL and come before any write
@@ -216,7 +216,7 @@ describe('apply / rollback against a fake database', () => {
     expect(db.row.tagline).not.toBe('Old tagline');
     const r = await runner.rollbackEntry(db, 'doge');
     expect(r.changed).toBe(true);
-    expect(db.row.theme_class).toBe('doge-theme');
+    expect(db.row.theme_class).toBe('legacy-theme');
     expect(db.row.theme_tokens).toBeNull();
     expect(db.row.tagline).toBe('Old tagline');
     expect(db.row.favicon_url).toBeNull();
@@ -236,7 +236,7 @@ describe('apply / rollback against a fake database', () => {
     expect(db.row.theme_class).toBe('brand-doge');
     await runner.rollbackEntry(db, 'doge');
     expect(db.row.tagline).toBe('T0'); // undid apply #1
-    expect(db.row.theme_class).toBe('doge-theme');
+    expect(db.row.theme_class).toBe('legacy-theme');
     expect(db.row.theme_tokens).toBeNull();
     expect(db.audits.map((a) => a.action)).toEqual(['brand-tokens.apply', 'brand-tokens.apply', 'brand-tokens.rollback', 'brand-tokens.rollback']);
     expect(db.audits[2].snapshot._undoes).toBe('a1');
@@ -262,7 +262,7 @@ describe('apply / rollback against a fake database', () => {
     db.row.tagline = 'Later edit';
     await runner.rollbackEntry(db, 'doge');
     expect(db.row.tagline).toBe('Later edit');
-    expect(db.row.theme_class).toBe('doge-theme');
+    expect(db.row.theme_class).toBe('legacy-theme');
   });
 
   it('rollback with no apply audit row refuses; an unknown slug throws', async () => {
@@ -271,8 +271,8 @@ describe('apply / rollback against a fake database', () => {
   });
 
   it('formatDiff marks every changed key', () => {
-    const out = runner.formatDiff({ themeClass: 'doge-theme', themeTokens: null }, entry());
-    expect(out).toContain('* theme_class: doge-theme -> brand-doge');
+    const out = runner.formatDiff({ themeClass: 'legacy-theme', themeTokens: null }, entry());
+    expect(out).toContain('* theme_class: legacy-theme -> brand-doge');
     expect(out).toContain('* theme_tokens.mode: (unset) -> light');
     expect(out).toContain('theme_tokens.overrides.--stroke');
   });

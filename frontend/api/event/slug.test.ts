@@ -47,7 +47,6 @@ describe('event/[slug] in multi mode', () => {
 
   it('takes site url, name and series scope from the host brand config; unknown host is a 404', async () => {
     vi.stubEnv('VITE_BRAND_MULTI', '1');
-    vi.stubEnv('VITE_BRAND_SERIES_SLUG', 'ignored');
     globalThis.fetch = vi.fn(async (input: any) => {
       const u = String(input);
       if (u.includes('/api/brand-config?host=brand-a.example.org')) {
