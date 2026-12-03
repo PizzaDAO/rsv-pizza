@@ -189,9 +189,10 @@ export function brandRuntimeOn(): boolean {
 }
 
 /**
- * The brand config for a request, from the backend's public /api/brand-config (by series slug when
- * given (multi mode, on *.vercel.app via the wl_brand cookie), else by host). 60 s in-isolate cache, 2 s timeout, and a failed
- * refresh keeps serving the last good copy. Null = unknown / unavailable: callers use the default brand.
+ * The brand config for a request, from the backend's public /api/brand-config. Looked up by series
+ * slug when one is given (multi mode, on *.vercel.app via the wl_brand cookie), else by host. 60 s
+ * in-isolate cache, 2 s timeout, and a failed refresh keeps serving the last good copy. Null =
+ * unknown / unavailable: callers use the default brand.
  */
 export async function getBrandConfig(host: string, apiUrl: string, slug = ''): Promise<RuntimeBrandCfg | null> {
   const key = slug ? `slug:${slug}` : `host:${host.toLowerCase()}`;

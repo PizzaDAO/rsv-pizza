@@ -930,11 +930,6 @@ body.gpp-theme-active .gpp-badge.gpp-badge-community { display: inline-flex !imp
   transform-origin: bottom left;
 }
 
-/* ErrorBoundary crash screen: follow the light brand themes (default stays dark). */
-
-/* Host Staff / Displays QA (brand-leftovers): neutral gray-400/500 text and tinted green status pills
- * (Staff "Invited" / "Confirmed", stat counters) were under 4.5:1 on the light brand themes. */
-
 /* ═══════════════════════════════════════════════════════════════════════════
  * Generic white-label theme layer (plans/wl-self-serve-brands.md §2.3, PR 8).
  *

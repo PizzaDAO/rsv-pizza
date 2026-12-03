@@ -62,7 +62,7 @@ if (__BRAND_MULTI__) {
 
 /**
  * VITE_BRAND_RUNTIME=1 builds overlay the DB config (window.__BRAND__, set by the blocking
- * /brand-config.js) onto these these defaults. Otherwise `__BRAND_RUNTIME__` is a compile-time false,
+ * /brand-config.js) onto these defaults. Otherwise `__BRAND_RUNTIME__` is a compile-time false,
  * the overlay is stripped from the bundle, and BRAND is exactly the constant object above.
  */
 export const BRAND: OverlayableBrand = __BRAND_RUNTIME__

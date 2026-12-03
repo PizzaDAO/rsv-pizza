@@ -148,6 +148,9 @@ baked copy of the pre-cleanup code, so `move <slug> --rollback` points the domai
 deployment. Once those projects are deleted, rollback means re-creating a project from an old commit, because
 current code no longer has the per-brand build paths. Delete the legacy projects only once Snax is comfortable.
 
+After PR 18, never `unfreeze` a legacy project: a legacy project rebuilt from current code has no `SITE_PASSWORD`
+gate and no brand scoping. Rebuild one from a pre-PR-18 commit instead.
+
 ---
 
 ## 9. Guardrail
