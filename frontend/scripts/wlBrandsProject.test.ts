@@ -85,15 +85,24 @@ describe('projectCreateBody', () => {
   });
 });
 
+describe('screensVerdict sha prefix', () => {
+  it('accepts a short sha that prefixes the full legacy sha', () => {
+    const r = { brand: 'team1', pass: true, sha: 'a62fc1e' };
+    expect(ops.screensVerdict(r, { slug: 'team1', legacySha: 'a62fc1ef0123456789' }).ok).toBe(true);
+    expect(ops.screensVerdict(r, { slug: 'team1', legacySha: 'b62fc1ef0123456789' }).ok).toBe(false);
+    expect(ops.screensVerdict({ ...r, sha: 'a62' }, { slug: 'team1', legacySha: 'a62fc1ef0123456789' }).ok).toBe(false);
+  });
+});
+
 describe('screensVerdict', () => {
-  const ok = { brand: 'team1', pass: true, sha: 'abc' };
+  const ok = { brand: 'team1', pass: true, sha: 'abc1234' };
   it('requires a passing run for this brand at the legacy production commit', () => {
-    expect(ops.screensVerdict(ok, { slug: 'team1', legacySha: 'abc' }).ok).toBe(true);
-    expect(ops.screensVerdict(ok, { slug: 'doge', legacySha: 'abc' }).ok).toBe(false);
-    expect(ops.screensVerdict({ ...ok, pass: false }, { slug: 'team1', legacySha: 'abc' }).ok).toBe(false);
-    expect(ops.screensVerdict({ ...ok, sha: 'zzz' }, { slug: 'team1', legacySha: 'abc' }).ok).toBe(false);
-    expect(ops.screensVerdict({ ...ok, sha: null }, { slug: 'team1', legacySha: 'abc' }).ok).toBe(false);
-    expect(ops.screensVerdict(null, { slug: 'team1', legacySha: 'abc' }).ok).toBe(false);
+    expect(ops.screensVerdict(ok, { slug: 'team1', legacySha: 'abc1234' }).ok).toBe(true);
+    expect(ops.screensVerdict(ok, { slug: 'doge', legacySha: 'abc1234' }).ok).toBe(false);
+    expect(ops.screensVerdict({ ...ok, pass: false }, { slug: 'team1', legacySha: 'abc1234' }).ok).toBe(false);
+    expect(ops.screensVerdict({ ...ok, sha: 'zzz9999' }, { slug: 'team1', legacySha: 'abc1234' }).ok).toBe(false);
+    expect(ops.screensVerdict({ ...ok, sha: null }, { slug: 'team1', legacySha: 'abc1234' }).ok).toBe(false);
+    expect(ops.screensVerdict(null, { slug: 'team1', legacySha: 'abc1234' }).ok).toBe(false);
   });
 });
 
@@ -157,7 +166,7 @@ describe('move preflight against the REAL middleware', () => {
     const v = {
       project: async (n: string) => ({ id: `id-${n}`, name: n }),
       domains: async () => ['team1.rsv.pizza'],
-      latestProdSha: async () => ({ sha: 'abc' }),
+      latestProdSha: async () => ({ sha: 'abc1234' }),
       get: vi.fn(),
       post,
       patch,
