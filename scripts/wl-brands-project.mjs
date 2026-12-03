@@ -281,9 +281,11 @@ export async function cmdSetup(v, { apply, rotateKey }, log = console.log) {
   if (!apply) { log('\nDRY RUN: nothing changed. Add --apply to do it.'); return; }
   if (!backend) throw new Error('backend project not found; set BACKEND_PROJECT and re-run');
 
-  const project = existing || (await v.post('/v10/projects', body));
+  // POST /v10/projects rejects nodeVersion; set it with the PATCH below.
+  const { nodeVersion, ...createBody } = body;
+  const project = existing || (await v.post('/v10/projects', createBody));
   const pid = project.id;
-  await v.patch(`/v9/projects/${pid}`, { ssoProtection: null });
+  await v.patch(`/v9/projects/${pid}`, { ssoProtection: null, ...(nodeVersion ? { nodeVersion } : {}) });
   log(`project ${SHARED_PROJECT} ready`);
 
   // Copy the shared env values (read from the donor, written encrypted).
