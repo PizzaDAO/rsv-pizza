@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Printer, Type, Link as LinkIcon, Hash, Table, Wifi, KeyRound, Eye, EyeOff } from 'lucide-react';
 import { usePizza } from '../../../contexts/PizzaContext';
+import { useBrandSiteOrigin } from '../../../lib/seriesSites';
 import { BRAND } from '../../../config/brand';
 import { getSponsors } from '../../../lib/api';
 import { IconInput } from '../../IconInput';
@@ -31,6 +32,7 @@ function formatDateLine(date: string | null | undefined, tz: string | null | und
 export function TableTentBuilder({ canViewSponsors = false }: { canViewSponsors?: boolean }) {
   const { t, i18n } = useTranslation('host');
   const { party } = usePizza();
+  const siteOrigin = useBrandSiteOrigin(party?.eventSeriesId);
   const [paper, setPaper] = useState<PaperSize>(() => defaultPaper(typeof navigator !== 'undefined' ? navigator.language : undefined));
   const [preset, setPreset] = useState<TentPreset>('rsvp');
   const [content, setContent] = useState<TentContent | null>(null);
@@ -79,7 +81,7 @@ export function TableTentBuilder({ canViewSponsors = false }: { canViewSponsors?
 
   const data = useMemo<TentFaceData>(() => {
     const wifiPayload = c.qr === 'wifi' ? wifiQrString({ ssid: wifiSsid, password: wifiPassword, security: wifiSecurity }) : null;
-    const qrUrl = c.qr === 'wifi' ? wifiPayload : party ? tentQrUrl(c.qr, party, c.customUrl) : null;
+    const qrUrl = c.qr === 'wifi' ? wifiPayload : party ? tentQrUrl(c.qr, party, c.customUrl, siteOrigin) : null;
     const logos = canViewSponsors && showSponsors ? (sponsors ?? []).filter((sp) => !skipped.has(sp.id)).map((sp) => sp.logoUrl) : [];
     return {
       eventName: c.showEventName ? party?.name ?? null : null,

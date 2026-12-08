@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Printer, Type, Hash, Image as ImageIcon, Tag, Search, Link as LinkIcon } from 'lucide-react';
 import { usePizza } from '../../../contexts/PizzaContext';
+import { useBrandSiteOrigin } from '../../../lib/seriesSites';
 import { BRAND } from '../../../config/brand';
 import type { Guest } from '../../../types';
 import { IconInput } from '../../IconInput';
@@ -38,6 +39,7 @@ export function NametagBuilder({ canViewGuests }: { canViewGuests: boolean }) {
 function NametagBuilderBody({ canViewGuests, guests }: { canViewGuests: boolean; guests: Guest[] }) {
   const { t, i18n } = useTranslation('host');
   const { party } = usePizza();
+  const siteOrigin = useBrandSiteOrigin(party?.eventSeriesId);
   const [source, setSource] = useState<SourceChoice>('going');
   const [includeWaitlist, setIncludeWaitlist] = useState(false);
   const [roleLine, setRoleLine] = useState(false);
@@ -120,7 +122,7 @@ function NametagBuilderBody({ canViewGuests, guests }: { canViewGuests: boolean;
     return q ? candidates.filter((b) => b.name.toLowerCase().includes(q)) : candidates;
   }, [candidates, query]);
 
-  const qrUrl = !party || qr === 'none' ? null : tentQrUrl(qr, party, customUrl);
+  const qrUrl = !party || qr === 'none' ? null : tentQrUrl(qr, party, customUrl, siteOrigin);
   const qrSrc = useQrDataUrl(qrUrl);
 
   if (!party) return null;
