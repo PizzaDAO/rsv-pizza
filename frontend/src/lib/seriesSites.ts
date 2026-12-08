@@ -58,6 +58,12 @@ export function seriesSiteOrigin(series: Pick<PublicSeriesWithId, 'siteUrl'> | n
   return u || DEFAULT_SITE_ORIGIN;
 }
 
+/** A brand event's own site origin (its series has a siteUrl), else null (use this site). */
+export function useBrandSiteOrigin(eventSeriesId: string | null | undefined): string | null {
+  const series = useSeriesById(eventSeriesId);
+  return series?.siteUrl?.trim() ? seriesSiteOrigin(series) : null;
+}
+
 /**
  * Series-scoped build: where an event OUTSIDE this build's series should be viewed instead.
  * Null when the event belongs here, the build is unscoped, the build's own series is unknown

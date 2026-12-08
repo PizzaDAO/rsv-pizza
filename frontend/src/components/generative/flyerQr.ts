@@ -2,10 +2,23 @@ import QRCodeLib from 'qrcode';
 import { brandUrl } from '../../config/brand';
 import type { FlyerQrConfig } from './types';
 
-/** Public event URL encoded in flyer QR codes: custom slug if set, else invite code (brand domain). */
-export function flyerEventUrl(party: { customUrl?: string | null; inviteCode?: string | null }): string | null {
+/**
+ * Public event URL encoded in flyer QR codes: custom slug if set, else invite code. On the event's
+ * own brand site when `siteOrigin` is given (a series with a siteUrl), else this site's domain.
+ */
+export function flyerEventUrl(
+  party: { customUrl?: string | null; inviteCode?: string | null },
+  siteOrigin?: string | null,
+): string | null {
   const slug = party.customUrl || party.inviteCode;
-  return slug ? brandUrl(slug) : null;
+  if (!slug) return null;
+  const origin = siteOrigin?.trim().replace(/\/+$/, '');
+  return origin ? `${origin}/${slug}` : brandUrl(slug);
+}
+
+/** Download file name: `<brand slug>-<config>-<invite code>.png`, `gpp-` for non-brand events. */
+export function flyerFileName(configId: string, party: { inviteCode?: string | null }, brandSlug?: string | null): string {
+  return `${brandSlug || 'gpp'}-${configId}-${party.inviteCode || 'event'}.png`;
 }
 
 /** Quiet zone in modules (QR spec minimum is 4). */

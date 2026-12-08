@@ -1,4 +1,3 @@
-import { brandUrl } from '../../../config/brand';
 import { flyerEventUrl } from '../../generative/flyerQr';
 
 export type TentPreset = 'rsvp' | 'wifi' | 'custom';
@@ -28,14 +27,17 @@ export function isHttpUrl(s: string): boolean {
 
 type PartyLike = { customUrl?: string | null; inviteCode?: string | null };
 
-/** URL the tent QR encodes, or null for "none" / an invalid custom link. */
-export function tentQrUrl(qr: TentQrTarget, party: PartyLike, customUrl: string): string | null {
+/**
+ * URL the tent QR encodes, or null for "none" / an invalid custom link. `siteOrigin` is the brand
+ * event's own site (series siteUrl), else this site's domain.
+ */
+export function tentQrUrl(qr: TentQrTarget, party: PartyLike, customUrl: string, siteOrigin?: string | null): string | null {
   switch (qr) {
     case 'event':
-      return flyerEventUrl(party);
+      return flyerEventUrl(party, siteOrigin);
     case 'booth': {
-      const slug = party.customUrl || party.inviteCode;
-      return slug ? brandUrl(`${slug}/booth`) : null;
+      const event = flyerEventUrl(party, siteOrigin);
+      return event ? `${event}/booth` : null;
     }
     case 'custom':
       return isHttpUrl(customUrl) ? customUrl.trim() : null;

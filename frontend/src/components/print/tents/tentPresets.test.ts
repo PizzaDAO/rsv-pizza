@@ -14,6 +14,10 @@ describe('tentPresets', () => {
     expect(tentQrUrl('booth', party, '')).toBe(`${BRAND.url}/slice-night/booth`);
     expect(tentQrUrl('booth', { customUrl: null, inviteCode: 'abc' }, '')).toBe(`${BRAND.url}/abc/booth`);
   });
+  it("brand events point at the brand's own site", () => {
+    expect(tentQrUrl('event', party, '', 'https://monad.rsv.pizza')).toBe('https://monad.rsv.pizza/slice-night');
+    expect(tentQrUrl('booth', party, '', 'https://monad.rsv.pizza')).toBe('https://monad.rsv.pizza/slice-night/booth');
+  });
   it('custom URLs only accepted if http(s)', () => {
     expect(tentQrUrl('custom', party, 'https://example.com/x')).toBe('https://example.com/x');
     expect(tentQrUrl('custom', party, 'javascript:alert(1)')).toBeNull();

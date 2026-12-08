@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { BRAND } from '../../config/brand';
-import { flyerEventUrl } from './flyerQr';
+import { flyerEventUrl, flyerFileName } from './flyerQr';
 import { POSTER_CONFIG } from './configs/posterConfig';
 import { ROLLUP_CONFIG } from './configs/rollupConfig';
 import { AVAX_POSTER_CONFIG } from './configs/avaxPosterConfig';
@@ -24,6 +24,24 @@ describe('flyerEventUrl', () => {
   });
   it('returns null with no slug', () => {
     expect(flyerEventUrl({})).toBeNull();
+    expect(flyerEventUrl({}, 'https://monad.rsv.pizza')).toBeNull();
+  });
+  it("uses the brand's own site when given, whatever site the flyer was made on", () => {
+    expect(flyerEventUrl({ customUrl: 'nyc', inviteCode: 'abc123' }, 'https://monad.rsv.pizza/')).toBe('https://monad.rsv.pizza/nyc');
+    expect(flyerEventUrl({ inviteCode: 'abc123' }, 'https://events.partner.com')).toBe('https://events.partner.com/abc123');
+  });
+  it('ignores a blank site origin', () => {
+    expect(flyerEventUrl({ customUrl: 'paris' }, '  ')).toBe(`${BRAND.url}/paris`);
+  });
+});
+
+describe('flyerFileName', () => {
+  it('names brand flyers after the brand', () => {
+    expect(flyerFileName('poster-standard', { inviteCode: '78083375' }, 'monad')).toBe('monad-poster-standard-78083375.png');
+  });
+  it('keeps the gpp- prefix for non-brand events', () => {
+    expect(flyerFileName('poster', { inviteCode: 'abc' })).toBe('gpp-poster-abc.png');
+    expect(flyerFileName('rollup', {}, null)).toBe('gpp-rollup-event.png');
   });
 });
 
