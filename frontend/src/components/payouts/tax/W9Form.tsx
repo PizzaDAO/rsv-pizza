@@ -271,15 +271,17 @@ export const W9Form: React.FC<W9FormProps> = ({
     onChange({ ...value, [key]: v });
 
   // Switching TIN type clears the other field so the PDF only receives one.
-  const switchTinType = (next: TinType, manual: boolean = true) => {
+  // Every handler below builds the complete next value and calls onChange
+  // exactly once: onChange takes a whole object built from the `value` prop,
+  // so two calls in one event would make the second overwrite the first.
+  const tinPatch = (next: TinType): Partial<W9FormData> =>
+    next === "ssn" ? { ein: "" } : { ssn: "" };
+
+  const switchTinType = (next: TinType) => {
     if (next === tinType) return;
-    if (manual) tinTypeManuallyChosen.current = true;
+    tinTypeManuallyChosen.current = true;
     setTinType(next);
-    if (next === "ssn") {
-      onChange({ ...value, ein: "" });
-    } else {
-      onChange({ ...value, ssn: "" });
-    }
+    onChange({ ...value, ...tinPatch(next) });
   };
 
   const updateCategory = (nextCategory: ClassCategory | "") => {
@@ -287,28 +289,40 @@ export const W9Form: React.FC<W9FormProps> = ({
     // Picking a non-LLC category clears any stale LLC sub-pick.
     const nextLlcSub: LlcSub | "" = nextCategory === "llc" ? llcSub : "";
     if (nextCategory !== "llc") setLlcSub("");
-    const encoded = encodeClassification(nextCategory, nextLlcSub);
-    onChange({ ...value, taxClassification: encoded });
+    let next: W9FormData = {
+      ...value,
+      taxClassification: encodeClassification(nextCategory, nextLlcSub),
+    };
 
-    // Auto-flip TIN type to the default for the new category — unless the
+    // Auto-flip TIN type to the default for the new category, unless the
     // user has manually chosen.
     if (!tinTypeManuallyChosen.current) {
       const wantTin = defaultTinType(nextCategory);
-      if (wantTin !== tinType) switchTinType(wantTin, false);
+      if (wantTin !== tinType) {
+        setTinType(wantTin);
+        next = { ...next, ...tinPatch(wantTin) };
+      }
     }
+    onChange(next);
   };
 
   const updateLlcSub = (nextSub: LlcSub | "") => {
     setLlcSub(nextSub);
-    const encoded = encodeClassification("llc", nextSub);
-    onChange({ ...value, taxClassification: encoded });
+    let next: W9FormData = {
+      ...value,
+      taxClassification: encodeClassification("llc", nextSub),
+    };
 
     // Disregarded entity uses owner's TIN (SSN), all other LLC tax
     // treatments use the LLC's EIN. Respect manual overrides.
     if (!tinTypeManuallyChosen.current) {
       const wantTin: TinType = nextSub === "disregarded" ? "ssn" : "ein";
-      if (wantTin !== tinType) switchTinType(wantTin, false);
+      if (wantTin !== tinType) {
+        setTinType(wantTin);
+        next = { ...next, ...tinPatch(wantTin) };
+      }
     }
+    onChange(next);
   };
 
   const line1Placeholder = getLine1Placeholder(category, llcSub);
