@@ -13,7 +13,8 @@ import {
 } from '../flyer/renderFlyer';
 import { useCanvasDrag } from './useCanvasDrag';
 import { renderCanvas } from './renderCanvas';
-import { flyerEventUrl, qrCaptionBandHeight, QR_QUIET_MODULES } from './flyerQr';
+import { flyerEventUrl, flyerFileName, qrCaptionBandHeight, QR_QUIET_MODULES } from './flyerQr';
+import { useSeriesById, seriesSiteOrigin } from '../../lib/seriesSites';
 import { QRCode } from '../QRCode';
 import { Checkbox } from '../Checkbox';
 import type { FormatConfig, CanvasPositions, DogeSpeakSlot } from './types';
@@ -71,6 +72,10 @@ interface GenerativeCanvasProps {
 
 export function GenerativeCanvas({ config }: GenerativeCanvasProps) {
   const { party } = usePizza();
+  // Brand events (series with their own site) link to and are named after that brand.
+  const series = useSeriesById(party?.eventSeriesId);
+  const brandSite = series?.siteUrl?.trim() ? series : null;
+  const siteOrigin = brandSite ? seriesSiteOrigin(brandSite) : null;
   const previewRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
@@ -426,7 +431,7 @@ export function GenerativeCanvas({ config }: GenerativeCanvasProps) {
   const streetAddress = editStreetAddress !== null ? editStreetAddress : defaultStreetAddress;
   const city = editCity !== null ? editCity : defaultCity;
 
-  const qrUrl = flyerEventUrl(party);
+  const qrUrl = flyerEventUrl(party, siteOrigin);
 
   // Doge-speak (doge templates only): deterministic per event + city; "Shuffle wow" bumps the seed.
   const dogePhrases = config.dogeSpeak
@@ -499,7 +504,7 @@ export function GenerativeCanvas({ config }: GenerativeCanvasProps) {
       positions,
       textValues: { city, dateDisplay, timeDisplay: effectiveTimeDisplay, venueName, streetAddress },
       dogePhrases,
-      qrUrl: showQr ? flyerEventUrl(party) : null,
+      qrUrl: showQr ? flyerEventUrl(party, siteOrigin) : null,
       sponsors: sponsors.map(s => ({ id: s.id, logoUrl: s.logoUrl! })),
       sponsorBoxSize,
       logoSizes,
@@ -513,7 +518,7 @@ export function GenerativeCanvas({ config }: GenerativeCanvasProps) {
     try {
       const canvas = await renderFullRes();
       const link = document.createElement('a');
-      link.download = `gpp-${config.id}-${party.inviteCode || 'event'}.png`;
+      link.download = flyerFileName(config.id, party, brandSite?.slug);
       link.href = canvas.toDataURL('image/png');
       link.click();
     } catch (err) {
