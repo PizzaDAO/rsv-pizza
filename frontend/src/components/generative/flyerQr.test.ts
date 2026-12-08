@@ -24,10 +24,10 @@ describe('flyerEventUrl', () => {
   });
   it('returns null with no slug', () => {
     expect(flyerEventUrl({})).toBeNull();
-    expect(flyerEventUrl({}, 'https://monad.rsv.pizza')).toBeNull();
+    expect(flyerEventUrl({}, 'https://pizza.partner.example')).toBeNull();
   });
   it("uses the brand's own site when given, whatever site the flyer was made on", () => {
-    expect(flyerEventUrl({ customUrl: 'nyc', inviteCode: 'abc123' }, 'https://monad.rsv.pizza/')).toBe('https://monad.rsv.pizza/nyc');
+    expect(flyerEventUrl({ customUrl: 'nyc', inviteCode: 'abc123' }, 'https://pizza.partner.example/')).toBe('https://pizza.partner.example/nyc');
     expect(flyerEventUrl({ inviteCode: 'abc123' }, 'https://events.partner.com')).toBe('https://events.partner.com/abc123');
   });
   it('ignores a blank site origin', () => {
