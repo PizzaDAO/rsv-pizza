@@ -150,10 +150,10 @@ describe('Look tab (theme editor)', () => {
     const frame = screen.getByTestId('theme-preview') as HTMLIFrameElement;
     const root = () => frame.contentDocument!.documentElement;
     await waitFor(() => expect(root().style.getPropertyValue('--accent')).toBe('#e6212f'));
-    // an old page-level theme class must not reach the preview: the frame is its own document
-    document.documentElement.classList.add('doge-theme');
-    expect(root().classList.contains('doge-theme')).toBe(false);
-    document.documentElement.classList.remove('doge-theme');
+    // a page-level brand class must not reach the preview: the frame is its own document
+    document.documentElement.classList.add('brand-doge');
+    expect(root().classList.contains('brand-doge')).toBe(false);
+    document.documentElement.classList.remove('brand-doge');
     fireEvent.change(hex('Accent (buttons)'), { target: { value: '#00aa55' } });
     await waitFor(() => expect(root().style.getPropertyValue('--accent')).toBe('#00aa55'));
     expect(api.saveBrandSettings).not.toHaveBeenCalled();

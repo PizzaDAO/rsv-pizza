@@ -163,7 +163,7 @@ export function DisplayPage() {
       <Helmet>
         <title>{display.name} - {party.name}</title>
       </Helmet>
-      {/* fixed + inset-0: full-bleed even on brand themes that frame #root (e.g. .monad-theme). */}
+      {/* fixed + inset-0: full-bleed even on brand themes that frame #root (e.g. .brand-monad). */}
       <div
         className="fixed inset-0 w-full overflow-hidden"
         style={{ backgroundColor: display.backgroundColor }}

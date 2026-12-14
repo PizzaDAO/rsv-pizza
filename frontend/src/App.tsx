@@ -112,24 +112,18 @@ function gppOnly(path: string, element: React.ReactElement): React.ReactElement 
 
 function App() {
   // White-label: apply the brand's theme class at the document root so a
-  // re-branded deploy can override the design tokens (see src/index.css) via
-  // VITE_BRAND_THEME_CLASS. Empty for the default brand => no class added =>
-  // the default :root theme, unchanged. Per-page themes (e.g. .gpp-theme
+  // re-branded deploy can override the design tokens (see src/index.css). It comes
+  // from the runtime brand config (series theme_class). Empty for the default brand =>
+  // no class added => the default :root theme, unchanged. Per-page themes (e.g. .gpp-theme
   // wrappers) still override within their subtree.
   useEffect(() => {
     const cls = BRAND.themeClass;
     if (!cls) return;
     document.documentElement.classList.add(cls);
-    // Doge Day's heavy rounded headline font; only fetched for that brand.
     let fontLink: HTMLLinkElement | null = null;
-    const fontHref =
-      cls === 'doge-theme' ? 'https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900&display=swap'
-      // Monad: Inter for headings/body (stand-in for their brittiSans), JetBrains Mono for buttons/labels.
-      : cls === 'monad-theme' ? 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap'
-      // Stand With Crypto: Satoshi (their site's typeface), served by Fontshare; only fetched for that brand.
-      : cls === 'swc-theme' ? 'https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700&display=swap'
-      // Runtime build: the tokens load Inter (heading + body); the Monad buttons also need JetBrains Mono.
-      : __BRAND_RUNTIME__ && cls === 'brand-monad' ? 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap'
+    // Runtime build: the tokens load Inter (heading + body); the Monad buttons also need JetBrains Mono.
+    const fontHref = __BRAND_RUNTIME__ && cls === 'brand-monad'
+      ? 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap'
       : '';
     if (fontHref) {
       fontLink = document.createElement('link');
@@ -137,18 +131,9 @@ function App() {
       fontLink.href = fontHref;
       document.head.appendChild(fontLink);
     }
-    // Team1's Kanit type (team1.network); only fetched for that brand.
-    let team1FontLink: HTMLLinkElement | null = null;
-    if (cls === 'team1-theme') {
-      team1FontLink = document.createElement('link');
-      team1FontLink.rel = 'stylesheet';
-      team1FontLink.href = 'https://fonts.googleapis.com/css2?family=Kanit:wght@400;500;600&display=swap';
-      document.head.appendChild(team1FontLink);
-    }
     return () => {
       document.documentElement.classList.remove(cls);
       fontLink?.remove();
-      team1FontLink?.remove();
     };
   }, []);
 

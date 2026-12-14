@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { brandSeriesSlug, ogFallbackImage, partyAllowedOnBrand, type OgBrandEnv, type OgSeries } from '../_ogBrand.js';
+import { ogFallbackImage, partyAllowedOnBrand, type OgSeries } from '../_ogBrand.js';
 import { brandMultiOn, cleanHost, effectiveBrand, type RuntimeBrandConfig } from '../_brandConfig.js';
 
 // The helpers Vercel's Node runtime adds to req/res. Declared here instead of importing
@@ -13,11 +13,9 @@ type VercelResponse = ServerResponse & {
 
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL!;
 const SUPABASE_ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY!;
-// Default keeps today's www host; a brand deploy sets VITE_BRAND_DOMAIN.
-const BRAND_DOMAIN = (process.env.VITE_BRAND_DOMAIN || '').trim().replace(/\/+$/, '');
-const SITE_URL = BRAND_DOMAIN ? `https://${BRAND_DOMAIN}` : 'https://www.rsv.pizza'; // brand-check-ignore-line
-const BRAND_NAME = (process.env.VITE_BRAND_NAME || 'RSV.Pizza').trim(); // brand-check-ignore-line
-const BRAND_TAGLINE = (process.env.VITE_BRAND_TAGLINE || 'Pizza Party Planning').trim();
+const SITE_URL = 'https://www.rsv.pizza'; // brand-check-ignore-line
+const BRAND_NAME = 'RSV.Pizza'; // brand-check-ignore-line
+const BRAND_TAGLINE = 'Pizza Party Planning';
 
 // User agents for social media crawlers
 const CRAWLER_USER_AGENTS = [
@@ -47,40 +45,18 @@ const OG_PARTY_COLUMNS = 'name,date,duration,description,address,event_image_url
 
 const API_URL = process.env.VITE_API_URL || 'https://backend-pizza-dao.vercel.app';
 
-// White-label: a series-scoped deployment resolves its own series (id + OG/logo) from the public
-// series list, cached briefly per function instance. Null when unscoped or unresolvable.
-let seriesCache: { at: number; series: OgSeries | null } | null = null;
-async function getBrandSeries(): Promise<OgSeries | null> {
-  const slug = brandSeriesSlug(process.env);
-  if (!slug) return null;
-  if (seriesCache && Date.now() - seriesCache.at < 60_000) return seriesCache.series;
-  let series: OgSeries | null = null;
-  try {
-    const r = await fetch(`${API_URL}/api/series`, { headers: { Accept: 'application/json' } });
-    if (r.ok) {
-      const body = await r.json();
-      series = (body?.series || []).find((s: OgSeries) => s.slug === slug) ?? null;
-    }
-  } catch {
-    series = null;
-  }
-  if (series) seriesCache = { at: Date.now(), series };
-  return series;
-}
-
 /** What this request renders as: site origin, brand name/tagline, and the series scope. */
 interface BrandCtx {
   siteUrl: string;
   name: string;
   tagline: string;
-  /** Env-shaped scope for the _ogBrand helpers. */
-  env: OgBrandEnv;
+  /** The brand's series (null on the default site, which is unscoped). */
   series: OgSeries | null;
 }
 
 // Multi-brand mode (VITE_BRAND_MULTI=1): the brand comes from the request host (or the wl_brand
-// cookie on *.vercel.app), via the backend's public /api/brand-config. VITE_BRAND_SERIES_SLUG and
-// the VITE_BRAND_* env are ignored. Null = no/unknown brand (the caller answers 404).
+// cookie on *.vercel.app), via the backend's public /api/brand-config. Null = no/unknown brand (the
+// caller answers 404).
 const multiCache = new Map<string, { at: number; cfg: RuntimeBrandConfig | null }>();
 async function getMultiBrandCtx(req: VercelRequest): Promise<BrandCtx | null> {
   const host = cleanHost(req.headers['x-forwarded-host']) || cleanHost(req.headers.host);
@@ -115,7 +91,6 @@ async function getMultiBrandCtx(req: VercelRequest): Promise<BrandCtx | null> {
     siteUrl: cfg.url.replace(/\/+$/, ''),
     name: (cfg.name || '').trim() || BRAND_NAME,
     tagline: (cfg.tagline || '').trim() || BRAND_TAGLINE,
-    env: { VITE_BRAND_SERIES_SLUG: cfg.slug },
     series: { id: cfg.seriesId, slug: cfg.slug, ogImageUrl: cfg.ogImageUrl, logoUrl: cfg.logoUrl },
   };
 }
@@ -218,7 +193,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   // Multi mode: no resolvable brand means no page (never the default tags).
-  let ctx: BrandCtx = { siteUrl: SITE_URL, name: BRAND_NAME, tagline: BRAND_TAGLINE, env: process.env, series: null };
+  let ctx: BrandCtx = { siteUrl: SITE_URL, name: BRAND_NAME, tagline: BRAND_TAGLINE, series: null };
   if (brandMultiOn()) {
     const multi = await getMultiBrandCtx(req);
     if (!multi) return res.status(404).setHeader('Content-Type', 'text/plain').send('Not found');
@@ -228,12 +203,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const brandName = ctx.name;
 
   try {
-    const brandSeries = brandMultiOn() ? ctx.series : await getBrandSeries();
-    const fallbackImage = ogFallbackImage(ctx.env, siteUrl, brandSeries);
+    const brandSeries = ctx.series;
+    const fallbackImage = ogFallbackImage(siteUrl, brandSeries);
     let party = await getPartyBySlug(slug as string);
-    // White-label: a brand deployment only serves its own series' events; anything else looks
-    // exactly like an unknown slug.
-    if (party && !partyAllowedOnBrand(ctx.env, party, brandSeries)) party = null;
+    // White-label: a brand only serves its own series' events; anything else looks exactly like an
+    // unknown slug.
+    if (party && !partyAllowedOnBrand(party, brandSeries)) party = null;
 
     if (!party) {
       return res.status(200).setHeader('Content-Type', 'text/html').send(generateHTML({
@@ -306,7 +281,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(200).setHeader('Content-Type', 'text/html').send(generateHTML({
       title: `${brandName} - ${ctx.tagline}`,
       description: 'Plan the perfect pizza order for your party guests.',
-      image: ogFallbackImage(ctx.env, siteUrl, brandMultiOn() ? ctx.series : null),
+      image: ogFallbackImage(siteUrl, ctx.series),
       url: `${siteUrl}/${slug}`,
     }, brandName));
   }
